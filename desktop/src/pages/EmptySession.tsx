@@ -4,23 +4,31 @@ import { useSessionStore } from '../stores/sessionStore'
 import { useChatStore } from '../stores/chatStore'
 import { useUIStore } from '../stores/uiStore'
 import { useTabStore } from '../stores/tabStore'
+import { useSettingsStore } from '../stores/settingsStore'
 import { DirectoryPicker } from '../components/shared/DirectoryPicker'
 import { PermissionModeSelector } from '../components/controls/PermissionModeSelector'
 import { ModelSelector } from '../components/controls/ModelSelector'
 import { AttachmentGallery } from '../components/chat/AttachmentGallery'
 import { FileSearchMenu, type FileSearchMenuHandle } from '../components/chat/FileSearchMenu'
+import { EmptySessionOverview } from '../components/home/EmptySessionOverview'
 import {
-  FALLBACK_SLASH_COMMANDS,
   findSlashToken,
-  insertSlashTrigger,
   replaceSlashCommand,
+  type SlashCommandOption,
 } from '../components/chat/composerUtils'
 import type { AttachmentRef } from '../types/chat'
+import type { PermissionMode } from '../types/settings'
+import {
+  formatAttachmentSize,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENTS,
+} from '../lib/attachments'
 
 type Attachment = {
   id: string
   name: string
   type: 'image' | 'file'
+  path?: string
   mimeType?: string
   previewUrl?: string
   data?: string
@@ -45,15 +53,25 @@ export function EmptySession() {
   const slashMenuRef = useRef<HTMLDivElement>(null)
   const fileSearchRef = useRef<FileSearchMenuHandle>(null)
   const slashItemRefs = useRef<(HTMLButtonElement | null)[]>([])
+  const sessions = useSessionStore((state) => state.sessions)
   const createSession = useSessionStore((state) => state.createSession)
   const sendMessage = useChatStore((state) => state.sendMessage)
   const connectToSession = useChatStore((state) => state.connectToSession)
   const setActiveView = useUIStore((state) => state.setActiveView)
   const addToast = useUIStore((state) => state.addToast)
+  const currentModel = useSettingsStore((state) => state.currentModel)
+  const permissionMode = useSettingsStore((state) => state.permissionMode)
 
   useEffect(() => {
     textareaRef.current?.focus()
   }, [])
+
+  useEffect(() => {
+    const el = textareaRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight, 220)}px`
+  }, [input])
 
   useEffect(() => {
     if (!plusMenuOpen) return
@@ -99,11 +117,7 @@ export function EmptySession() {
     return () => document.removeEventListener('mousedown', handleClick)
   }, [fileSearchOpen])
 
-  const filteredCommands = FALLBACK_SLASH_COMMANDS.filter((command) => {
-    if (!slashFilter) return true
-    const lower = slashFilter.toLowerCase()
-    return command.name.toLowerCase().includes(lower) || command.description.toLowerCase().includes(lower)
-  })
+  const filteredCommands: SlashCommandOption[] = []
 
   useEffect(() => {
     setSlashSelectedIndex(0)
@@ -123,17 +137,22 @@ export function EmptySession() {
     try {
       const sessionId = await createSession(workDir || undefined)
       setActiveView('code')
-      useTabStore.getState().openTab(sessionId, 'New Session')
+      useTabStore.getState().openTab(sessionId, t('sidebar.newSession'))
       connectToSession(sessionId)
       const attachmentPayload: AttachmentRef[] = attachments.map((attachment) => ({
         type: attachment.type,
         name: attachment.name,
+        path: attachment.path,
         data: attachment.data,
         mimeType: attachment.mimeType,
       }))
-      sendMessage(sessionId, text, attachmentPayload)
-      setInput('')
-      setAttachments([])
+      const accepted = sendMessage(sessionId, text, attachmentPayload)
+      if (accepted) {
+        setInput('')
+        setAttachments([])
+      } else {
+        addToast({ type: 'error', message: t('chat.sendFailed') })
+      }
     } catch (error) {
       addToast({
         type: 'error',
@@ -176,7 +195,7 @@ export function EmptySession() {
       setAtCursorPos(-1)
     } else {
       setAtFilter(textBeforeCursor.slice(pos + 1))
-      setAtCursorPos(cursorPos)
+      setAtCursorPos(pos)
       setSlashMenuOpen(false)
       setFileSearchOpen(true)
     }
@@ -246,6 +265,25 @@ export function EmptySession() {
       event.preventDefault()
       const file = item.getAsFile()
       if (!file) continue
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        addToast({
+          type: 'warning',
+          message: t('chat.attachmentTooLarge', {
+            name: file.name || 'pasted image',
+            size: formatAttachmentSize(file.size),
+            limit: formatAttachmentSize(MAX_ATTACHMENT_BYTES),
+          }),
+        })
+        continue
+      }
+      if (attachments.length >= MAX_ATTACHMENTS) {
+        addToast({
+          type: 'warning',
+          message: t('chat.attachmentLimit', { limit: MAX_ATTACHMENTS }),
+        })
+        continue
+      }
+
       const id = `att-${Date.now()}-${Math.random().toString(36).slice(2)}`
       const reader = new FileReader()
       reader.onload = () => {
@@ -267,11 +305,35 @@ export function EmptySession() {
     if (!hasImage) return
   }
 
-  const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = event.target.files
-    if (!files) return
+  const appendFiles = (files: FileList | File[]) => {
+    let remainingSlots = MAX_ATTACHMENTS - attachments.length
+    let limitToastShown = false
 
     Array.from(files).forEach((file) => {
+      if (remainingSlots <= 0) {
+        if (!limitToastShown) {
+          addToast({
+            type: 'warning',
+            message: t('chat.attachmentLimit', { limit: MAX_ATTACHMENTS }),
+          })
+          limitToastShown = true
+        }
+        return
+      }
+
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        addToast({
+          type: 'warning',
+          message: t('chat.attachmentTooLarge', {
+            name: file.name,
+            size: formatAttachmentSize(file.size),
+            limit: formatAttachmentSize(MAX_ATTACHMENT_BYTES),
+          }),
+        })
+        return
+      }
+
+      remainingSlots -= 1
       const id = `att-${Date.now()}-${Math.random().toString(36).slice(2)}`
       const isImage = file.type.startsWith('image/')
       const reader = new FileReader()
@@ -290,7 +352,13 @@ export function EmptySession() {
       }
       reader.readAsDataURL(file)
     })
+  }
 
+  const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = event.target.files
+    if (!files) return
+
+    appendFiles(files)
     event.target.value = ''
   }
 
@@ -321,39 +389,36 @@ export function EmptySession() {
     })
   }
 
-  const insertSlashCommand = () => {
-    const el = textareaRef.current
-    const cursorPos = el?.selectionStart ?? input.length
-    const replacement = insertSlashTrigger(input, cursorPos)
-    setInput(replacement.value)
-    setPlusMenuOpen(false)
-    setSlashFilter('')
-    setSlashMenuOpen(true)
-    requestAnimationFrame(() => {
-      textareaRef.current?.focus()
-      textareaRef.current?.setSelectionRange(replacement.cursorPos, replacement.cursorPos)
-    })
+  const permissionModeLabels: Record<PermissionMode, string> = {
+    'read-only': t('permMode.label.readOnly'),
+    'workspace-write': t('permMode.label.workspaceWrite'),
+    'danger-full-access': t('permMode.label.dangerFullAccess'),
+    prompt: t('permMode.label.prompt'),
+    allow: t('permMode.label.allow'),
+    default: t('permMode.label.default'),
+    acceptEdits: t('permMode.label.acceptEdits'),
+    plan: t('permMode.label.plan'),
+    bypassPermissions: t('permMode.label.bypassPermissions'),
+    dontAsk: t('permMode.label.dontAsk'),
   }
 
   return (
-    <div className="relative flex flex-1 flex-col overflow-hidden bg-[#FAF9F5]">
-      <div className="flex flex-1 flex-col items-center justify-center p-8 pb-32">
-        <div className="flex max-w-md flex-col items-center text-center">
-          <img src="/app-icon.jpg" alt="Claude Code Haha" className="mb-6 h-24 w-24 rounded-[22px] shadow-[0_2px_12px_rgba(0,0,0,0.06)]" />
-          <h1 className="mb-2 text-3xl font-extrabold tracking-tight text-[#1B1C1A]" style={{ fontFamily: "'Manrope', sans-serif" }}>
-            {t('empty.title')}
-          </h1>
-          <p className="mx-auto max-w-xs text-[#87736D]" style={{ fontFamily: "'Inter', sans-serif" }}>
-            {t('empty.subtitle')}
-          </p>
+    <div className="flex flex-1 flex-col overflow-hidden bg-[linear-gradient(180deg,#FCFBF8_0%,#F7F3EC_100%)]">
+      <div className="flex-1 overflow-y-auto">
+        <div className="cc-fluid-column cc-fluid-column--overview mx-auto flex min-h-full flex-col pb-12 pt-12">
+          <EmptySessionOverview
+            currentModelName={currentModel?.name ?? null}
+            permissionLabel={permissionModeLabels[permissionMode] ?? permissionMode}
+            sessions={sessions}
+            t={t}
+          />
         </div>
       </div>
 
-      <div className="absolute bottom-4 left-0 right-0 flex justify-center px-8">
-        <div className="flex w-full max-w-3xl flex-col gap-2">
+      <div className="px-0 pb-6 pt-2">
+        <div className="cc-fluid-column cc-fluid-column--chat mx-auto flex flex-col gap-3">
           <div
-            className="relative flex flex-col gap-3 rounded-xl border border-[#dac1ba]/15 bg-white p-4"
-            style={{ boxShadow: '0 4px 20px rgba(27, 28, 26, 0.04), 0 12px 40px rgba(27, 28, 26, 0.08)' }}
+            className="relative flex flex-col gap-2.5 rounded-[30px] border border-[#E7DED2] bg-[rgba(255,253,250,0.95)] px-4 py-3 shadow-[0_10px_22px_rgba(44,33,24,0.05)] backdrop-blur-xl"
             onDragOver={(event) => event.preventDefault()}
             onDrop={handleDrop}
           >
@@ -362,10 +427,32 @@ export function EmptySession() {
                 ref={fileSearchRef}
                 cwd={workDir || ''}
                 filter={atFilter}
-                onSelect={(_path, name) => {
+                onSelect={(path, name) => {
                   if (atCursorPos >= 0) {
-                    const newValue = `${input.slice(0, atCursorPos)}${name}${input.slice(atCursorPos)}`
+                    const hasExistingAttachment = attachments.some((attachment) => attachment.path === path)
+                    if (!hasExistingAttachment && attachments.length >= MAX_ATTACHMENTS) {
+                      addToast({
+                        type: 'warning',
+                        message: t('chat.attachmentLimit', { limit: MAX_ATTACHMENTS }),
+                      })
+                      return
+                    }
+
+                    const replacementEnd = atCursorPos + 1 + atFilter.length
+                    const newValue = `${input.slice(0, atCursorPos)}${name}${input.slice(replacementEnd)}`
                     const newCursorPos = atCursorPos + name.length
+                    setAttachments((prev) => {
+                      if (prev.some((attachment) => attachment.path === path)) return prev
+                      return [
+                        ...prev,
+                        {
+                          id: `att-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+                          name,
+                          type: 'file',
+                          path,
+                        },
+                      ]
+                    })
                     setInput(newValue)
                     setFileSearchOpen(false)
                     setAtFilter('')
@@ -403,31 +490,35 @@ export function EmptySession() {
               </div>
             )}
 
+            <div className="flex items-center gap-2 px-1">
+              <DirectoryPicker value={workDir} onChange={setWorkDir} />
+            </div>
+
             {attachments.length > 0 && (
               <AttachmentGallery attachments={attachments} variant="composer" onRemove={removeAttachment} />
             )}
 
-            <div className="flex items-start gap-3">
+            <div className="flex items-start gap-3 px-1">
               <textarea
                 ref={textareaRef}
                 value={input}
                 onChange={(event) => handleInputChange(event.target.value, event.target.selectionStart ?? event.target.value.length)}
                 onKeyDown={handleKeyDown}
                 onPaste={handlePaste}
-                className="flex-1 resize-none border-none bg-transparent py-2 leading-relaxed text-[#1B1C1A] outline-none placeholder:text-[#87736D]/50"
+                className="min-h-[46px] max-h-[220px] flex-1 resize-none border-none bg-transparent py-0.5 text-[15px] leading-7 text-[#1B1C1A] outline-none placeholder:text-[#8E8174]/58"
                 style={{ fontFamily: "'Inter', sans-serif" }}
                 placeholder={t('empty.placeholder')}
-                rows={2}
+                rows={1}
               />
             </div>
 
-            <div className="flex items-center justify-between border-t border-[#dac1ba]/10 pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EFE7DD] px-1 pt-2">
               <div className="flex items-center gap-2">
                 <div ref={plusMenuRef} className="relative">
                   <button
                     onClick={() => setPlusMenuOpen((prev) => !prev)}
                     aria-label="Open composer tools"
-                    className="rounded-lg p-1.5 text-[#87736D] transition-colors hover:bg-[#F4F4F0]"
+                    className="rounded-full p-2 text-[#87736D] transition-colors hover:bg-[#F5F1EB]"
                   >
                     <span className="material-symbols-outlined text-[18px]">add</span>
                   </button>
@@ -445,11 +536,11 @@ export function EmptySession() {
                         {t('empty.addFiles')}
                       </button>
                       <button
-                        onClick={insertSlashCommand}
+                        disabled
                         className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm text-[#1B1C1A] transition-colors hover:bg-[#F8F7F4]"
                       >
                         <span className="w-5 text-center text-[18px] font-bold text-[#87736D]">/</span>
-                        {t('empty.slashCommands')}
+                        {t('empty.slashCommandsUnavailable')}
                       </button>
                     </div>
                   )}
@@ -463,17 +554,13 @@ export function EmptySession() {
                 <button
                   onClick={handleSubmit}
                   disabled={(!input.trim() && attachments.length === 0) || isSubmitting}
-                  className="flex w-[112px] items-center justify-center gap-1 rounded-lg bg-[var(--color-brand)] px-3 py-1.5 text-xs font-semibold text-white transition-all hover:opacity-90 disabled:opacity-30"
+                  className="flex h-8 min-w-[82px] items-center justify-center gap-1 rounded-full bg-[var(--color-brand)] px-4 text-xs font-semibold text-white transition-all hover:opacity-90 disabled:opacity-30"
                 >
                   {t('common.run')}
-                  <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
+                  <span className="material-symbols-outlined text-[14px]">arrow_upward</span>
                 </button>
               </div>
             </div>
-          </div>
-
-          <div>
-            <DirectoryPicker value={workDir} onChange={setWorkDir} />
           </div>
         </div>
       </div>

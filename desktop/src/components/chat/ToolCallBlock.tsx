@@ -21,6 +21,7 @@ const TOOL_ICONS: Record<string, string> = {
   Read: 'description',
   Write: 'edit_document',
   Edit: 'edit_note',
+  MultiEdit: 'edit_note',
   Glob: 'search',
   Grep: 'find_in_page',
   Agent: 'smart_toy',
@@ -38,10 +39,47 @@ export function ToolCallBlock({ toolName, input, result, compact = false }: Prop
   const filePath = typeof obj.file_path === 'string' ? obj.file_path : ''
   const summary = getToolSummary(toolName, obj, t)
   const outputSummary = getToolResultSummary(toolName, result?.content, t)
+  const fileName = filePath ? filePath.split(/[\\/]/).pop() || filePath : ''
 
   const preview = useMemo(() => renderPreview(toolName, obj, result, t), [obj, result, toolName, t])
   const details = useMemo(() => renderDetails(toolName, obj, t), [obj, toolName, t])
-  const expandable = toolName === 'Edit' || toolName === 'Write'
+  const collapsed = getCollapsedToolLabel(toolName, obj, fileName, summary, t)
+  const expandable = Boolean(preview || details)
+
+  if (!expanded) {
+    return (
+      <div className={compact ? 'mb-0' : 'mb-2'}>
+        <button
+          type="button"
+          onClick={() => {
+            if (expandable) {
+              setExpanded(true)
+            }
+          }}
+          className={`group/tool inline-flex max-w-full items-center gap-1 rounded-[6px] px-1 py-0.5 text-left text-[13px] leading-5 text-[#7D7268] transition-colors ${
+            expandable ? 'hover:bg-[#F3EEE7] hover:text-[#4B423A]' : 'cursor-default'
+          }`}
+        >
+          <span className="truncate">{collapsed.label}</span>
+          {collapsed.additions !== undefined && (
+            <span className="shrink-0 text-[12px] font-medium text-[#228B46]">+{collapsed.additions}</span>
+          )}
+          {collapsed.deletions !== undefined && collapsed.deletions > 0 && (
+            <span className="shrink-0 text-[12px] font-medium text-[#B84A55]">-{collapsed.deletions}</span>
+          )}
+          {outputSummary && (
+            <span className="shrink-0 text-[12px] text-[#A0968C]">{outputSummary}</span>
+          )}
+          {result?.isError && (
+            <span className="material-symbols-outlined shrink-0 text-[14px] text-[var(--color-error)]">error</span>
+          )}
+          <span className="material-symbols-outlined shrink-0 text-[14px] text-[#A0968C]">
+            {expandable ? 'chevron_right' : 'keyboard_arrow_right'}
+          </span>
+        </button>
+      </div>
+    )
+  }
 
   return (
     <div className={`overflow-hidden rounded-lg border border-[var(--color-border)]/50 bg-[var(--color-surface-container-lowest)] ${
@@ -86,7 +124,7 @@ export function ToolCallBlock({ toolName, input, result, compact = false }: Prop
         )}
       </button>
 
-      {expandable && expanded && (
+      {expanded && (
         <div className="space-y-2.5 border-t border-[var(--color-border)]/60 px-3 py-3">
           {preview}
           {details}
@@ -112,18 +150,40 @@ function renderPreview(
     return <DiffViewer filePath={filePath} oldString="" newString={obj.content} />
   }
 
+  if (toolName === 'MultiEdit') {
+    const edits = getMultiEditEntries(obj)
+    if (edits.length > 0) {
+      return (
+        <div className="space-y-3">
+          {edits.map((edit, index) => (
+            <DiffViewer
+              key={`${filePath}-${index}`}
+              filePath={filePath}
+              oldString={edit.oldString}
+              newString={edit.newString}
+            />
+          ))}
+        </div>
+      )
+    }
+  }
+
   if (toolName === 'Bash' && typeof obj.command === 'string') {
+    const output = extractTextContent(result?.content)
     return (
       <TerminalChrome title={typeof obj.description === 'string' ? obj.description : filePath}>
         <div className="px-3 py-2.5 font-[var(--font-mono)] text-[11px] leading-[1.3] text-[#d8d8d8]">
           <span className="text-[#28c840]">$</span> {obj.command}
         </div>
+        {output && (
+          <div className={`max-h-[220px] overflow-y-auto border-t border-[#343434] px-3 py-2.5 font-[var(--font-mono)] text-[11px] leading-[1.45] whitespace-pre-wrap break-words ${
+            result?.isError ? 'text-[#ffb4ab]' : 'text-[#D4D4D4]'
+          }`}>
+            {output}
+          </div>
+        )}
       </TerminalChrome>
     )
-  }
-
-  if (toolName === 'Read') {
-    return null
   }
 
   if (result) {
@@ -155,7 +215,11 @@ function renderPreview(
 }
 
 function renderDetails(toolName: string, obj: Record<string, unknown>, t?: (key: TranslationKey, params?: Record<string, string | number>) => string) {
-  if (toolName === 'Edit' || toolName === 'Write') {
+  if (toolName === 'Edit' || toolName === 'Write' || toolName === 'MultiEdit') {
+    return null
+  }
+
+  if (toolName === 'Bash') {
     return null
   }
 
@@ -172,6 +236,80 @@ function renderDetails(toolName: string, obj: Record<string, unknown>, t?: (key:
       <CodeViewer code={text} language="json" maxLines={18} />
     </div>
   )
+}
+
+function getCollapsedToolLabel(
+  toolName: string,
+  obj: Record<string, unknown>,
+  fileName: string,
+  summary: string,
+  t?: (key: TranslationKey, params?: Record<string, string | number>) => string,
+): { label: string; additions?: number; deletions?: number } {
+  if (toolName === 'Edit') {
+    const stats = getEditStats(obj)
+    return {
+      label: `${t?.('tool.editedFile') ?? 'Edited'} ${fileName || 'file'}`,
+      additions: stats.additions,
+      deletions: stats.deletions,
+    }
+  }
+
+  if (toolName === 'Write') {
+    const stats = getWriteStats(obj)
+    return {
+      label: `${t?.('tool.wroteFile') ?? 'Wrote'} ${fileName || 'file'}`,
+      additions: stats.additions,
+      deletions: 0,
+    }
+  }
+
+  if (toolName === 'MultiEdit') {
+    const stats = getMultiEditStats(obj)
+    return {
+      label: `${t?.('tool.editedFile') ?? 'Edited'} ${fileName || 'file'}`,
+      additions: stats.additions,
+      deletions: stats.deletions,
+    }
+  }
+
+  if (toolName === 'Bash') {
+    const commandName = typeof obj.description === 'string' && obj.description.trim()
+      ? obj.description.trim()
+      : summarizeCommand(typeof obj.command === 'string' ? obj.command : '')
+    return { label: `${t?.('tool.runningCommand') ?? 'Running'} ${commandName || 'command'}` }
+  }
+
+  if (toolName === 'Read') {
+    return { label: `${t?.('tool.readFile') ?? 'Read'} ${fileName || summary || 'file'}` }
+  }
+
+  if (toolName === 'Grep' || toolName === 'Glob') {
+    return { label: `${t?.('tool.searchedCode') ?? 'Searched code'} ${summary ? ` ${summary}` : ''}` }
+  }
+
+  return { label: [toolName, fileName || summary].filter(Boolean).join(' ') || toolName }
+}
+
+function getEditStats(obj: Record<string, unknown>): { additions: number; deletions: number } {
+  const oldString = typeof obj.old_string === 'string' ? obj.old_string : ''
+  const newString = typeof obj.new_string === 'string' ? obj.new_string : ''
+  const oldLines = oldString.split('\n')
+  const newLines = newString.split('\n')
+  return {
+    additions: newLines.filter((line, index) => line !== (oldLines[index] ?? null)).length,
+    deletions: oldLines.filter((line, index) => line !== (newLines[index] ?? null)).length,
+  }
+}
+
+function getWriteStats(obj: Record<string, unknown>): { additions: number } {
+  const content = typeof obj.content === 'string' ? obj.content : ''
+  return { additions: content ? content.split('\n').length : 0 }
+}
+
+function summarizeCommand(command: string): string {
+  const compact = command.replace(/\s+/g, ' ').trim()
+  if (!compact) return ''
+  return compact.length > 42 ? `${compact.slice(0, 42)}...` : compact
 }
 
 function getToolResultSummary(toolName: string, content: unknown, t?: (key: TranslationKey, params?: Record<string, string | number>) => string): string {
@@ -205,6 +343,10 @@ function getToolSummary(toolName: string, obj: Record<string, unknown>, t?: (key
       return typeof obj.old_string === 'string' && typeof obj.new_string === 'string'
         ? changedLineSummary(obj.old_string, obj.new_string, t)
         : (t?.('tool.updateFileContents') ?? 'Update file contents')
+    case 'MultiEdit': {
+      const stats = getMultiEditStats(obj)
+      return t?.('tool.linesChanged', { count: stats.changed }) ?? `${stats.changed} lines changed`
+    }
     case 'Glob':
       return typeof obj.pattern === 'string' ? obj.pattern : ''
     case 'Grep':
@@ -214,6 +356,28 @@ function getToolSummary(toolName: string, obj: Record<string, unknown>, t?: (key
     default:
       return ''
   }
+}
+
+function getMultiEditEntries(obj: Record<string, unknown>): Array<{ oldString: string; newString: string }> {
+  if (!Array.isArray(obj.edits)) return []
+
+  return obj.edits.flatMap((edit) => {
+    if (!edit || typeof edit !== 'object') return []
+    const record = edit as Record<string, unknown>
+    if (typeof record.old_string !== 'string' || typeof record.new_string !== 'string') return []
+    return [{ oldString: record.old_string, newString: record.new_string }]
+  })
+}
+
+function getMultiEditStats(obj: Record<string, unknown>): { additions: number; deletions: number; changed: number } {
+  return getMultiEditEntries(obj).reduce((totals, edit) => {
+    const stats = getEditStats({ old_string: edit.oldString, new_string: edit.newString })
+    return {
+      additions: totals.additions + stats.additions,
+      deletions: totals.deletions + stats.deletions,
+      changed: totals.changed + Math.max(stats.additions, stats.deletions),
+    }
+  }, { additions: 0, deletions: 0, changed: 0 })
 }
 
 function extractTextContent(content: unknown): string | null {

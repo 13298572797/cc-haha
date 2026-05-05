@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { useSettingsStore } from '../../stores/settingsStore'
 
 const isTauri = typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window)
 const isWindows = typeof navigator !== 'undefined' && /Win/.test(navigator.platform)
@@ -7,6 +8,7 @@ const isWindows = typeof navigator !== 'undefined' && /Win/.test(navigator.platf
 export const showWindowControls = isTauri && isWindows
 
 export function WindowControls() {
+  const locale = useSettingsStore((s) => s.locale)
   const [maximized, setMaximized] = useState(false)
   const [win, setWin] = useState<{
     minimize: () => Promise<void>
@@ -41,14 +43,15 @@ export function WindowControls() {
   }
 
   if (!showWindowControls || !win) return null
+  const uiText = (zh: string, en: string) => (locale === 'zh' ? zh : en)
 
   return (
-    <div className="flex items-stretch flex-shrink-0 -my-px">
+    <div className="flex h-full items-stretch flex-shrink-0">
       {/* Minimize */}
       <button
         onClick={() => runWindowAction(() => win.minimize())}
-        aria-label="Minimize window"
-        className="w-[46px] h-full flex items-center justify-center text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] transition-colors"
+        aria-label={uiText('最小化窗口', 'Minimize window')}
+        className="flex h-full w-[42px] items-center justify-center text-[#74695F] transition-colors hover:bg-[rgba(112,94,79,0.06)]"
       >
         <svg width="10" height="1" viewBox="0 0 10 1">
           <rect width="10" height="1" fill="currentColor" />
@@ -58,8 +61,8 @@ export function WindowControls() {
       {/* Maximize / Restore */}
       <button
         onClick={() => runWindowAction(() => win.toggleMaximize())}
-        aria-label={maximized ? 'Restore window' : 'Maximize window'}
-        className="w-[46px] h-full flex items-center justify-center text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] transition-colors"
+        aria-label={maximized ? uiText('还原窗口', 'Restore window') : uiText('最大化窗口', 'Maximize window')}
+        className="flex h-full w-[42px] items-center justify-center text-[#74695F] transition-colors hover:bg-[rgba(112,94,79,0.06)]"
       >
         {maximized ? (
           <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1">
@@ -76,8 +79,8 @@ export function WindowControls() {
       {/* Close */}
       <button
         onClick={() => runWindowAction(() => win.close())}
-        aria-label="Close window"
-        className="w-[46px] h-full flex items-center justify-center text-[var(--color-text-secondary)] hover:bg-[#e81123] hover:text-white transition-colors"
+        aria-label={uiText('关闭窗口', 'Close window')}
+        className="flex h-full w-[42px] items-center justify-center text-[#74695F] transition-colors hover:bg-[#e81123] hover:text-white"
       >
         <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.2">
           <line x1="0" y1="0" x2="10" y2="10" />

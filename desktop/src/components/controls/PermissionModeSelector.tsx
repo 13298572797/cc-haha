@@ -9,6 +9,11 @@ import { useTranslation } from '../../i18n'
 import type { PermissionMode } from '../../types/settings'
 
 const MODE_ICONS: Record<PermissionMode, string> = {
+  'read-only': 'visibility',
+  'workspace-write': 'edit_note',
+  'danger-full-access': 'gavel',
+  prompt: 'verified_user',
+  allow: 'lock_open',
   default: 'verified_user',
   acceptEdits: 'bolt',
   plan: 'architecture',
@@ -24,6 +29,18 @@ type Props = {
   onChange?: (mode: PermissionMode) => void
 }
 
+function requiresDangerConfirmation(mode: PermissionMode): boolean {
+  return mode === 'danger-full-access' || mode === 'allow' || mode === 'bypassPermissions' || mode === 'dontAsk'
+}
+
+function resolveClaudeMode(mode: PermissionMode): 'prompt' | 'workspace-write' | 'read-only' | 'danger-full-access' | 'allow' {
+  if (mode === 'default' || mode === 'prompt') return 'prompt'
+  if (mode === 'acceptEdits' || mode === 'workspace-write') return 'workspace-write'
+  if (mode === 'plan' || mode === 'read-only') return 'read-only'
+  if (mode === 'allow' || mode === 'dontAsk') return 'allow'
+  return 'danger-full-access'
+}
+
 export function PermissionModeSelector({ workDir: workDirProp, value, onChange }: Props = {}) {
   const t = useTranslation()
   const { permissionMode: storeMode, setPermissionMode } = useSettingsStore()
@@ -32,48 +49,34 @@ export function PermissionModeSelector({ workDir: workDirProp, value, onChange }
   const sessions = useSessionStore((s) => s.sessions)
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
   const [open, setOpen] = useState(false)
-  const [confirmDialog, setConfirmDialog] = useState(false)
+  const [pendingDangerMode, setPendingDangerMode] = useState<PermissionMode | null>(null)
   const ref = useRef<HTMLDivElement>(null)
 
   const isControlled = value !== undefined
   const currentMode = isControlled ? value : storeMode
+  const selectedClaudeMode = resolveClaudeMode(currentMode)
 
-  const PERMISSION_ITEMS: Array<{
-    value: PermissionMode
+  const compactPermissionItems: Array<{
+    value: 'prompt' | 'workspace-write' | 'read-only'
     label: string
-    description: string
-    icon: string
-    color?: string
+    shortcut: string
   }> = [
-    {
-      value: 'default',
-      label: t('permMode.askPermissions'),
-      description: t('permMode.askPermDesc'),
-      icon: 'verified_user',
-    },
-    {
-      value: 'acceptEdits',
-      label: t('permMode.autoAccept'),
-      description: t('permMode.autoAcceptDesc'),
-      icon: 'bolt',
-    },
-    {
-      value: 'plan',
-      label: t('permMode.planMode'),
-      description: t('permMode.planModeDesc'),
-      icon: 'architecture',
-      color: 'text-[var(--color-text-tertiary)]',
-    },
-    {
-      value: 'bypassPermissions',
-      label: t('permMode.bypass'),
-      description: t('permMode.bypassDesc'),
-      icon: 'gavel',
-      color: 'text-[var(--color-error)]',
-    },
+    { value: 'prompt', label: t('permMode.askPermissions'), shortcut: '1' },
+    { value: 'workspace-write', label: t('permMode.acceptEditsMenu'), shortcut: '2' },
+    { value: 'read-only', label: t('permMode.planMode'), shortcut: '3' },
   ]
 
+  const advancedPermissionItems = [
+    { value: 'danger-full-access', label: t('permMode.bypassMenu'), hint: t('permMode.enableInSettings') },
+    { value: 'allow', label: t('permMode.autoModeMenu'), hint: t('permMode.enableInSettings') },
+  ] as const
+
   const MODE_LABELS: Record<PermissionMode, string> = {
+    'read-only': t('permMode.label.readOnly'),
+    'workspace-write': t('permMode.label.workspaceWrite'),
+    'danger-full-access': t('permMode.label.dangerFullAccess'),
+    prompt: t('permMode.label.prompt'),
+    allow: t('permMode.label.allow'),
     default: t('permMode.label.default'),
     acceptEdits: t('permMode.label.acceptEdits'),
     plan: t('permMode.label.plan'),
@@ -81,8 +84,25 @@ export function PermissionModeSelector({ workDir: workDirProp, value, onChange }
     dontAsk: t('permMode.label.dontAsk'),
   }
 
+  const TRIGGER_LABELS: Record<typeof selectedClaudeMode, string> = {
+    prompt: t('permMode.askPermissions'),
+    'workspace-write': t('permMode.acceptEditsMenu'),
+    'read-only': t('permMode.planMode'),
+    'danger-full-access': t('permMode.bypassMenu'),
+    allow: t('permMode.autoModeMenu'),
+  }
+
   const activeSession = sessions.find((s) => s.id === activeSessionId)
   const workDir = workDirProp || activeSession?.workDir || '~'
+
+  const applyMode = (mode: PermissionMode) => {
+    if (isControlled) {
+      onChange?.(mode)
+    } else {
+      void setPermissionMode(mode)
+      if (activeTabId) setSessionPermissionMode(activeTabId, mode)
+    }
+  }
 
   useEffect(() => {
     if (!open) return
@@ -104,61 +124,81 @@ export function PermissionModeSelector({ workDir: workDirProp, value, onChange }
     <div ref={ref} className="relative">
       <button
         onClick={() => setOpen(!open)}
-        className="flex items-center gap-1.5 px-2.5 py-1.5 bg-[var(--color-surface-container-low)] hover:bg-[var(--color-surface-hover)] rounded-full text-xs font-medium text-[var(--color-text-secondary)] transition-colors"
+        className="flex h-6 items-center gap-1 rounded-[6px] bg-transparent px-1.5 text-[12px] font-medium text-[#6F665D] transition-colors hover:bg-[#F0ECE6]"
       >
-        <span className="material-symbols-outlined text-[14px]">{MODE_ICONS[currentMode]}</span>
-        <span>{MODE_LABELS[currentMode]}</span>
-        <span className="material-symbols-outlined text-[12px]">expand_more</span>
+        <span className="material-symbols-outlined text-[13px]">{MODE_ICONS[currentMode]}</span>
+        <span>{TRIGGER_LABELS[selectedClaudeMode] ?? MODE_LABELS[currentMode]}</span>
+        <span className="material-symbols-outlined text-[12px] text-[#9B9188]">expand_more</span>
       </button>
 
       {open && (
-        <div className="absolute left-0 bottom-full mb-2 w-[320px] rounded-xl bg-[var(--color-surface-container-lowest)] border border-[var(--color-border)] shadow-[var(--shadow-dropdown)] z-50 py-2">
-          <div className="px-4 py-2 text-[10px] font-bold uppercase tracking-widest text-[var(--color-outline)]">
-            {t('permMode.executionPermissions')}
-          </div>
-          {PERMISSION_ITEMS.map((item) => (
-            <button
-              key={item.value}
-              onClick={() => {
-                if (item.value === 'bypassPermissions') {
-                  setOpen(false)
-                  setConfirmDialog(true)
-                  return
-                }
-                if (isControlled) {
-                  onChange?.(item.value)
-                } else {
-                  void setPermissionMode(item.value)
-                  if (activeTabId) setSessionPermissionMode(activeTabId, item.value)
-                }
-                setOpen(false)
-              }}
-              className={`
-                w-full flex items-start gap-3 px-4 py-3 text-left transition-colors
-                hover:bg-[var(--color-surface-hover)]
-                ${item.value === currentMode ? 'bg-[var(--color-surface-selected)]' : ''}
-              `}
-            >
-              <span className={`material-symbols-outlined text-[20px] mt-0.5 ${item.color || 'text-[var(--color-text-secondary)]'}`}>
-                {item.icon}
-              </span>
-              <div className="flex-1 min-w-0">
-                <div className="text-sm font-semibold text-[var(--color-text-primary)]">{item.label}</div>
-                <div className="text-xs text-[var(--color-text-tertiary)] mt-0.5">{item.description}</div>
-              </div>
-              {item.value === currentMode && (
-                <span className="material-symbols-outlined text-[16px] text-[var(--color-brand)] mt-0.5" style={{ fontVariationSettings: "'FILL' 1" }}>
-                  check_circle
+        <div className="absolute bottom-full left-0 z-50 mb-2 w-[276px] overflow-hidden rounded-[16px] border border-[rgba(117,98,82,0.14)] bg-[rgba(255,255,255,0.985)] py-2 shadow-[0_16px_36px_rgba(49,39,28,0.12),0_3px_10px_rgba(49,39,28,0.08)] backdrop-blur-sm">
+          <div className="flex items-center justify-between px-4 pb-1.5 pt-1">
+            <span className="text-[12px] text-[#8A7E73]">{t('permMode.menuTitle')}</span>
+            <div className="flex items-center gap-1">
+              {['⇧', 'Ctrl', 'M'].map((chip) => (
+                <span
+                  key={chip}
+                  className="rounded-[5px] border border-[rgba(117,98,82,0.12)] bg-[rgba(246,242,236,0.92)] px-1.5 py-[1px] text-[10px] leading-none text-[#8C8074]"
+                >
+                  {chip}
                 </span>
-              )}
-            </button>
-          ))}
+              ))}
+            </div>
+          </div>
+          <div className="space-y-0.5 px-2 pb-1">
+            {compactPermissionItems.map((item) => {
+              const isSelected = selectedClaudeMode === item.value
+              return (
+                <button
+                  key={item.value}
+                  onClick={() => {
+                    if (requiresDangerConfirmation(item.value)) {
+                      setOpen(false)
+                      setPendingDangerMode(item.value)
+                      return
+                    }
+                    applyMode(item.value)
+                    setOpen(false)
+                  }}
+                  className={`flex h-8.5 w-full items-center gap-2 rounded-[10px] px-2.5 text-left text-[13px] transition-colors ${
+                    isSelected
+                      ? 'bg-[rgba(244,239,232,0.92)] font-medium text-[#1F1A16]'
+                      : 'text-[#302A26] hover:bg-[rgba(246,242,236,0.88)]'
+                  }`}
+                >
+                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  {isSelected ? (
+                    <span className="material-symbols-outlined text-[15px] text-[#2C2622]">check</span>
+                  ) : (
+                    <span className="text-[12px] text-[#9B8E83]">{item.shortcut}</span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+          <div className="mt-1 border-t border-[rgba(117,98,82,0.12)] px-2 pb-1 pt-2">
+            {advancedPermissionItems.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                onClick={() => {
+                  setOpen(false)
+                  setPendingDangerMode(item.value)
+                }}
+                className="flex w-full flex-col items-start rounded-[10px] px-2.5 py-1.5 text-left transition-colors hover:bg-[rgba(246,242,236,0.88)]"
+              >
+                <span className="text-[13px] text-[#302A26]">{item.label}</span>
+                <span className="text-[12px] text-[#9B9188]">{item.hint}</span>
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
-      {/* Bypass confirmation dialog */}
-      {confirmDialog && createPortal(
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 pl-[var(--sidebar-width)]" onClick={() => setConfirmDialog(false)}>
+      {/* Dangerous permission confirmation dialog */}
+      {pendingDangerMode && createPortal(
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 pl-[var(--sidebar-width)]" onClick={() => setPendingDangerMode(null)}>
           <div
             className="w-[420px] rounded-2xl bg-[var(--color-surface-container-lowest)] border border-[var(--color-border)] shadow-[var(--shadow-dropdown)] overflow-hidden"
             onClick={(e) => e.stopPropagation()}
@@ -169,14 +209,14 @@ export function PermissionModeSelector({ workDir: workDirProp, value, onChange }
                 <span className="material-symbols-outlined text-[22px] text-[var(--color-error)]">warning</span>
               </div>
               <div>
-                <div className="text-sm font-bold text-[var(--color-text-primary)]">{t('permMode.enableBypassTitle')}</div>
-                <div className="text-xs text-[var(--color-text-tertiary)] mt-0.5">{t('permMode.enableBypassSubtitle')}</div>
+                <div className="text-sm font-bold text-[var(--color-text-primary)]">{t('permMode.enableDangerTitle')}</div>
+                <div className="text-xs text-[var(--color-text-tertiary)] mt-0.5">{t('permMode.enableDangerSubtitle')}</div>
               </div>
             </div>
 
             {/* Body */}
             <div className="px-5 py-4">
-              <p className="text-xs text-[var(--color-text-secondary)] leading-relaxed mb-3" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(t('permMode.enableBypassBody')) }} />
+              <p className="text-xs text-[var(--color-text-secondary)] leading-relaxed mb-3" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(t('permMode.enableDangerBody')) }} />
               <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[var(--color-surface-container)] border border-[var(--color-border)]" title={workDir}>
                 <span className="material-symbols-outlined text-[16px] text-[var(--color-text-tertiary)] shrink-0">folder</span>
                 <code className="text-xs font-[var(--font-mono)] text-[var(--color-text-primary)] truncate">{workDir}</code>
@@ -200,24 +240,21 @@ export function PermissionModeSelector({ workDir: workDirProp, value, onChange }
             {/* Actions */}
             <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-[var(--color-border)] bg-[var(--color-surface-container-low)]">
               <button
-                onClick={() => setConfirmDialog(false)}
+                onClick={() => setPendingDangerMode(null)}
                 className="px-4 py-2 text-xs font-semibold text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] rounded-lg transition-colors"
               >
                 {t('common.cancel')}
               </button>
               <button
                 onClick={() => {
-                  if (isControlled) {
-                    onChange?.('bypassPermissions')
-                  } else {
-                    void setPermissionMode('bypassPermissions')
-                    if (activeTabId) setSessionPermissionMode(activeTabId, 'bypassPermissions')
+                  if (pendingDangerMode) {
+                    applyMode(pendingDangerMode)
                   }
-                  setConfirmDialog(false)
+                  setPendingDangerMode(null)
                 }}
                 className="px-4 py-2 text-xs font-semibold text-white bg-[var(--color-error)] hover:opacity-90 rounded-lg transition-colors"
               >
-                {t('permMode.enableBypassBtn')}
+                {t('permMode.enableDangerBtn')}
               </button>
             </div>
           </div>

@@ -39,8 +39,19 @@ struct ServerStatus {
 #[derive(Default)]
 struct AdapterState(Mutex<Option<CommandChild>>);
 
+fn external_server_url() -> Option<String> {
+    std::env::var("CC_DESKTOP_SERVER_URL")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
 #[tauri::command]
 fn get_server_url(state: State<'_, ServerState>) -> Result<String, String> {
+    if let Some(url) = external_server_url() {
+        return Ok(url);
+    }
+
     let guard = state
         .0
         .lock()
@@ -67,6 +78,10 @@ fn get_server_url(state: State<'_, ServerState>) -> Result<String, String> {
 /// 凭据缺失时 sidecar 自己会 warn + skip + 退出，所以这里不需要前置检查。
 #[tauri::command]
 fn restart_adapters_sidecar(app: AppHandle) -> Result<(), String> {
+    if external_server_url().is_some() {
+        return Ok(());
+    }
+
     stop_adapters_sidecar(&app);
     spawn_and_track_adapters_sidecar(&app);
     Ok(())
@@ -376,15 +391,21 @@ pub fn run() {
                 .lock()
                 .map_err(|_| IoError::new(ErrorKind::Other, "server state lock poisoned"))?;
 
-            match start_server_sidecar(&app.handle()) {
-                Ok(runtime) => {
-                    guard.runtime = Some(runtime);
-                    guard.startup_error = None;
-                }
-                Err(err) => {
-                    eprintln!("[desktop] failed to start local server: {err}");
-                    guard.runtime = None;
-                    guard.startup_error = Some(err);
+            if let Some(url) = external_server_url() {
+                println!("[desktop] using external desktop server: {url}");
+                guard.runtime = None;
+                guard.startup_error = None;
+            } else {
+                match start_server_sidecar(&app.handle()) {
+                    Ok(runtime) => {
+                        guard.runtime = Some(runtime);
+                        guard.startup_error = None;
+                    }
+                    Err(err) => {
+                        eprintln!("[desktop] failed to start local server: {err}");
+                        guard.runtime = None;
+                        guard.startup_error = Some(err);
+                    }
                 }
             }
             drop(guard);
@@ -392,7 +413,9 @@ pub fn run() {
             // server 起来之后再起 adapter sidecar —— start_adapters_sidecar
             // 内部会从 ServerState 读 server URL 注入 ADAPTER_SERVER_URL env，
             // 让 adapter 连上动态端口。
-            spawn_and_track_adapters_sidecar(&app.handle());
+            if external_server_url().is_none() {
+                spawn_and_track_adapters_sidecar(&app.handle());
+            }
 
             Ok(())
         })

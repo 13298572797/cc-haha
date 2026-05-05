@@ -1,9 +1,7 @@
-import { useState } from 'react'
 import { useChatStore } from '../../stores/chatStore'
 import { useTabStore } from '../../stores/tabStore'
 import { useTranslation } from '../../i18n'
 import type { TranslationKey } from '../../i18n'
-import { Button } from '../shared/Button'
 import { DiffViewer } from './DiffViewer'
 
 type Props = {
@@ -11,24 +9,6 @@ type Props = {
   toolName: string
   input: unknown
   description?: string
-}
-
-/**
- * Icons for known tool types.
- * Uses Material Symbols Outlined names.
- */
-const TOOL_META: Record<string, { icon: string; label: string; color: string }> = {
-  Bash: { icon: 'terminal', label: 'Bash', color: '#CA8A04' },
-  Edit: { icon: 'edit_note', label: 'Edit File', color: '#8F482F' },
-  Write: { icon: 'edit_document', label: 'Write File', color: '#16A34A' },
-  Read: { icon: 'description', label: 'Read File', color: '#2D628F' },
-  Glob: { icon: 'search', label: 'Glob Search', color: '#2D628F' },
-  Grep: { icon: 'find_in_page', label: 'Grep Search', color: '#2D628F' },
-  Agent: { icon: 'smart_toy', label: 'Agent', color: '#7C3AED' },
-  WebSearch: { icon: 'travel_explore', label: 'Web Search', color: '#2D628F' },
-  WebFetch: { icon: 'cloud_download', label: 'Web Fetch', color: '#2D628F' },
-  NotebookEdit: { icon: 'note', label: 'Notebook Edit', color: '#8F482F' },
-  Skill: { icon: 'auto_awesome', label: 'Skill', color: '#7C3AED' },
 }
 
 /**
@@ -40,8 +20,7 @@ function extractToolDetails(toolName: string, input: unknown, t: (key: Translati
   switch (toolName) {
     case 'Bash': {
       const cmd = typeof obj.command === 'string' ? obj.command : ''
-      const desc = typeof obj.description === 'string' ? obj.description : undefined
-      return { primary: cmd, secondary: desc }
+      return { primary: cmd }
     }
     case 'Edit': {
       const filePath = typeof obj.file_path === 'string' ? obj.file_path : ''
@@ -79,11 +58,21 @@ function getPermissionTitle(toolName: string, input: unknown, t: (key: Translati
     case 'Edit':
     case 'Write':
       return fileName ? t('permission.allowEditFile', { toolName, fileName }) : t('permission.allowEditFileGeneric', { toolName: toolName.toLowerCase() })
-    case 'Bash':
+    case 'Bash': {
+      const commandLabel = typeof obj.description === 'string' ? obj.description.trim() : ''
+      if (commandLabel) return t('permission.allowBashNamed', { name: commandLabel })
       return t('permission.allowBash')
+    }
     default:
       return t('permission.allowTool', { toolName })
   }
+}
+
+function getPreviewText(toolName: string, input: unknown, detailsPrimary: string) {
+  if (detailsPrimary) return detailsPrimary
+  if (typeof input === 'string') return input
+  if (toolName) return JSON.stringify(input, null, 2)
+  return ''
 }
 
 function renderPermissionPreview(toolName: string, input: unknown) {
@@ -99,13 +88,7 @@ function renderPermissionPreview(toolName: string, input: unknown) {
   }
 
   if (toolName === 'Bash' && typeof obj.command === 'string') {
-    return (
-      <div className="overflow-x-auto rounded-[var(--radius-md)] bg-[#1e1e1e] px-3 py-2.5">
-        <pre className="font-[var(--font-mono)] text-[11px] leading-[1.3] text-[#d4d4d4] whitespace-pre-wrap break-words">
-          <span className="text-[#28c840] select-none">$ </span>{obj.command}
-        </pre>
-      </div>
-    )
+    return null
   }
 
   return null
@@ -117,67 +100,27 @@ export function PermissionDialog({ requestId, toolName, input, description }: Pr
   const pendingPermission = useChatStore((s) => activeTabId ? s.sessions[activeTabId]?.pendingPermission : undefined)
   const t = useTranslation()
   const isPending = pendingPermission?.requestId === requestId
-  const [showRaw, setShowRaw] = useState(false)
 
-  const meta = TOOL_META[toolName] || { icon: 'shield', label: toolName, color: '#87736D' }
   const details = extractToolDetails(toolName, input, t)
-  const rawInput = typeof input === 'string' ? input : JSON.stringify(input, null, 2)
   const preview = renderPermissionPreview(toolName, input)
   const title = getPermissionTitle(toolName, input, t)
-  const allowRawToggle = !preview
+  const previewText = getPreviewText(toolName, input, details.primary)
+
+  if (!isPending) return null
 
   return (
-    <div className={`mb-4 ml-10 overflow-hidden rounded-[var(--radius-lg)] border ${
-      isPending
-        ? 'border-[var(--color-warning)] bg-[var(--color-surface-container-lowest)]'
-        : 'border-[var(--color-outline-variant)]/40 bg-[var(--color-surface-container-low)] opacity-70'
-    }`}>
-      {/* Header */}
-      <div className={`flex items-center gap-3 px-4 py-3 ${
-        isPending
-          ? 'bg-[var(--color-surface-container)]'
-          : 'bg-[var(--color-surface-container-low)]'
-      }`}>
-        <div
-          className="flex items-center justify-center w-8 h-8 rounded-[var(--radius-md)]"
-          style={{ backgroundColor: `${meta.color}18` }}
-        >
-          <span
-            className="material-symbols-outlined text-[18px]"
-            style={{ color: meta.color }}
-          >
-            {meta.icon}
-          </span>
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-semibold text-[var(--color-text-primary)]">
-              {title}
-            </span>
-            {isPending && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[var(--color-warning)]/15 text-[var(--color-warning)]">
-                <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-warning)] animate-pulse-dot" />
-                {t('permission.awaitingApproval')}
-              </span>
-            )}
-            {!isPending && (
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[var(--color-surface-container-high)] text-[var(--color-text-tertiary)]">
-                {t('permission.responded')}
-              </span>
-            )}
-          </div>
-          {description && (
-            <p className="mt-0.5 text-xs text-[var(--color-text-secondary)] truncate">{description}</p>
-          )}
-        </div>
+    <div className="mb-4 rounded-[14px] border border-[#E6E0D8] bg-white px-3 py-3 shadow-[0_10px_34px_rgba(31,29,26,0.06)]">
+      <div className="px-0.5">
+        <h3 className="text-[14px] font-semibold leading-5 text-[#211F1B]">
+          {title}
+        </h3>
       </div>
 
-      {/* Tool details */}
-      <div className="border-t border-[var(--color-outline-variant)]/20 px-4 py-3">
+      <div className="mt-3">
         {preview ? (
           <div className="space-y-2">
             {details.primary && toolName !== 'Bash' ? (
-              <div className="flex items-center gap-2 rounded-[var(--radius-md)] bg-[var(--color-surface-container)] px-3 py-2 text-xs font-[var(--font-mono)] text-[var(--color-text-secondary)]">
+              <div className="flex items-center gap-2 rounded-[9px] bg-[#F3F2EE] px-3 py-2 text-xs font-[var(--font-mono)] text-[#6B625D]">
                 <span className="material-symbols-outlined text-[14px] text-[var(--color-outline)] flex-shrink-0">
                   folder_open
                 </span>
@@ -186,77 +129,43 @@ export function PermissionDialog({ requestId, toolName, input, description }: Pr
             ) : null}
             {preview}
           </div>
-        ) : details.primary ? (
-          <div className="mb-2">
-            <div className="flex items-center gap-2 rounded-[var(--radius-md)] bg-[var(--color-surface-container)] px-3 py-2 text-xs font-[var(--font-mono)] text-[var(--color-text-secondary)]">
-              <span className="material-symbols-outlined text-[14px] text-[var(--color-outline)] flex-shrink-0">
-                {toolName === 'Glob' || toolName === 'Grep' ? 'search' : 'folder_open'}
-              </span>
-              <span className="truncate">{details.primary}</span>
-            </div>
-          </div>
+        ) : previewText ? (
+          <pre className="max-h-[150px] overflow-auto rounded-[9px] bg-[#F3F2EE] px-3 py-2.5 font-[var(--font-mono)] text-[12px] leading-[1.45] text-[#4B4440] whitespace-pre-wrap break-words">
+            {previewText}
+          </pre>
         ) : null}
 
-        {/* Secondary detail */}
-        {details.secondary && (
-          <p className="mt-2 text-xs text-[var(--color-text-tertiary)]">{details.secondary}</p>
-        )}
-
-        {allowRawToggle && (
-          <button
-            onClick={() => setShowRaw(!showRaw)}
-            className="mt-2 flex cursor-pointer items-center gap-1 text-[11px] text-[var(--color-text-accent)] hover:underline"
-          >
-            <span className="material-symbols-outlined text-[14px]">
-              {showRaw ? 'expand_less' : 'expand_more'}
-            </span>
-            {showRaw ? t('permission.hideDetails') : t('permission.showFullInput')}
-          </button>
-        )}
-
-        {allowRawToggle && showRaw && (
-          <pre className="mt-2 max-h-[220px] overflow-y-auto overflow-x-auto rounded-[var(--radius-md)] bg-[#1e1e1e] px-3 py-2.5 font-[var(--font-mono)] text-[11px] leading-[1.3] text-[#d4d4d4] whitespace-pre-wrap break-words">
-            {rawInput}
-          </pre>
+        {(description || details.secondary) && (
+          <p className="mt-2 text-[12px] leading-5 text-[#6F6761]">
+            {description || details.secondary}
+          </p>
         )}
       </div>
 
-      {/* Action buttons */}
-      {isPending && (
-        <div className="flex items-center gap-2 border-t border-[var(--color-outline-variant)]/20 bg-[var(--color-surface-container-low)] px-4 py-3">
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => activeTabId && respondToPermission(activeTabId, requestId, true)}
-            icon={
-              <span className="material-symbols-outlined text-[14px]">check</span>
-            }
-          >
-            {t('permission.allow')}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => activeTabId && respondToPermission(activeTabId, requestId, true, 'always')}
-            icon={
-              <span className="material-symbols-outlined text-[14px]">verified</span>
-            }
-          >
-            {t('permission.allowForSession')}
-          </Button>
-          <div className="flex-1" />
-          <Button
-            variant="danger"
-            size="sm"
-            onClick={() => activeTabId && respondToPermission(activeTabId, requestId, false)}
-            icon={
-              <span className="material-symbols-outlined text-[14px]">close</span>
-            }
-          >
-            {t('permission.deny')}
-          </Button>
-        </div>
-      )}
+      <div className="mt-3 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => activeTabId && respondToPermission(activeTabId, requestId, false)}
+          className="h-7 rounded-[7px] border border-[#E3DED7] bg-[#F7F6F2] px-2.5 text-[12px] font-medium text-[#605852] shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] transition-colors hover:bg-[#EFEEEA]"
+        >
+          {t('permission.denyEsc')}
+        </button>
+        <div className="flex-1" />
+        <button
+          type="button"
+          onClick={() => activeTabId && respondToPermission(activeTabId, requestId, true)}
+          className="h-7 rounded-[7px] border border-[#E3DED7] bg-[#F7F6F2] px-2.5 text-[12px] font-medium text-[#403A35] shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] transition-colors hover:bg-[#EFEEEA]"
+        >
+          {t('permission.allowOnce')}
+        </button>
+        <button
+          type="button"
+          onClick={() => activeTabId && respondToPermission(activeTabId, requestId, true, 'always')}
+          className="h-7 rounded-[7px] bg-[#1F1D1A] px-2.5 text-[12px] font-semibold text-white transition-colors hover:bg-[#34302B]"
+        >
+          {t('permission.alwaysAllow')}
+        </button>
+      </div>
     </div>
   )
 }

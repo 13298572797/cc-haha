@@ -139,10 +139,11 @@ export const mockScheduledTasks = {
 
 // ─── Session Controls ─────────────────────────────────────────────
 export const mockPermissionModes = [
-  { id: 'ask', label: 'Ask permissions', description: 'Confirm every file edit or terminal command.', icon: 'lock' },
-  { id: 'auto', label: 'Auto accept edits', description: 'Claude writes to disk without asking.', icon: 'edit_note' },
-  { id: 'plan', label: 'Plan mode', description: 'Architecture & reasoning only. No writes.', icon: 'architecture' },
-  { id: 'bypass', label: 'Bypass permissions', description: 'Full root access for shell and file system.', icon: 'warning' },
+  { id: 'read-only', label: 'Read-only', description: 'Read and search tools only.', icon: 'visibility' },
+  { id: 'workspace-write', label: 'Workspace write', description: 'Edit project files; ask for higher-risk actions.', icon: 'edit_note' },
+  { id: 'danger-full-access', label: 'Danger full access', description: 'Full shell and filesystem permission.', icon: 'warning' },
+  { id: 'prompt', label: 'Prompt every time', description: 'Confirm every tool call.', icon: 'lock' },
+  { id: 'allow', label: 'Allow everything', description: 'Internal no-prompt mode.', icon: 'lock_open' },
 ]
 
 export const mockModels = [
@@ -185,7 +186,7 @@ export const mockToolInspection = {
 
 // ─── New Task Modal ───────────────────────────────────────────────
 export const mockNewTaskDefaults = {
-  permissionModes: ['Restricted', 'Standard', 'Full Access'],
+  permissionModes: ['read-only', 'workspace-write', 'danger-full-access', 'prompt', 'allow'],
   models: ['Claude 3.5 Sonnet', 'Claude 3.5 Haiku', 'Claude 3.5 Opus'],
   frequencies: ['Hourly', 'Daily at 9:00 AM', 'Weekly', 'Monthly', 'Custom cron'],
 }

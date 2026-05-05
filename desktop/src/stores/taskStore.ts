@@ -13,6 +13,7 @@ type TaskStore = {
   updateTask: (id: string, updates: Partial<CronTask>) => Promise<void>
   deleteTask: (id: string) => Promise<void>
   runTask: (taskId: string) => Promise<void>
+  stopTask: (taskId: string) => Promise<void>
   fetchRecentRuns: () => Promise<void>
   fetchTaskRuns: (taskId: string) => Promise<TaskRun[]>
 }
@@ -50,6 +51,10 @@ export const useTaskStore = create<TaskStore>((set) => ({
 
   runTask: async (taskId) => {
     await tasksApi.runTask(taskId)
+  },
+
+  stopTask: async (taskId) => {
+    await tasksApi.stopTask(taskId)
   },
 
   fetchRecentRuns: async () => {

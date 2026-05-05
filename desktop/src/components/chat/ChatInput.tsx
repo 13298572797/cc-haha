@@ -1,23 +1,27 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { useTranslation } from '../../i18n'
 import { useChatStore } from '../../stores/chatStore'
-import { useTabStore } from '../../stores/tabStore'
+import { SETTINGS_TAB_ID, useTabStore } from '../../stores/tabStore'
 import { useSessionStore } from '../../stores/sessionStore'
 import { useTeamStore } from '../../stores/teamStore'
+import { useUIStore, type SettingsTab } from '../../stores/uiStore'
 import { sessionsApi } from '../../api/sessions'
 import { PermissionModeSelector } from '../controls/PermissionModeSelector'
 import { ModelSelector } from '../controls/ModelSelector'
 import type { AttachmentRef } from '../../types/chat'
 import { AttachmentGallery } from './AttachmentGallery'
-import { ProjectContextChip } from '../shared/ProjectContextChip'
 import { DirectoryPicker } from '../shared/DirectoryPicker'
 import { FileSearchMenu, type FileSearchMenuHandle } from './FileSearchMenu'
 import {
-  FALLBACK_SLASH_COMMANDS,
   findSlashTrigger,
   mergeSlashCommands,
   replaceSlashToken,
 } from './composerUtils'
+import {
+  formatAttachmentSize,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENTS,
+} from '../../lib/attachments'
 
 type GitInfo = { branch: string | null; repoName: string | null; workDir: string; changedFiles: number }
 
@@ -25,6 +29,7 @@ type Attachment = {
   id: string
   name: string
   type: 'image' | 'file'
+  path?: string
   mimeType?: string
   previewUrl?: string
   data?: string
@@ -35,6 +40,8 @@ export function ChatInput() {
   const [input, setInput] = useState('')
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [plusMenuOpen, setPlusMenuOpen] = useState(false)
+  const [transcriptMenuOpen, setTranscriptMenuOpen] = useState(false)
+  const [connectorsMenuOpen, setConnectorsMenuOpen] = useState(false)
   const [slashMenuOpen, setSlashMenuOpen] = useState(false)
   const [fileSearchOpen, setFileSearchOpen] = useState(false)
   const [atFilter, setAtFilter] = useState('')
@@ -44,12 +51,19 @@ export function ChatInput() {
   const composingRef = useRef(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const folderInputRef = useRef<HTMLInputElement>(null)
   const plusMenuRef = useRef<HTMLDivElement>(null)
+  const transcriptMenuRef = useRef<HTMLDivElement>(null)
   const slashMenuRef = useRef<HTMLDivElement>(null)
   const fileSearchRef = useRef<FileSearchMenuHandle>(null)
   const slashItemRefs = useRef<(HTMLButtonElement | null)[]>([])
   const { sendMessage, stopGeneration } = useChatStore()
+  const transcriptView = useUIStore((s) => s.transcriptView)
+  const setTranscriptView = useUIStore((s) => s.setTranscriptView)
+  const setPendingSettingsTab = useUIStore((s) => s.setPendingSettingsTab)
+  const addToast = useUIStore((s) => s.addToast)
   const activeTabId = useTabStore((s) => s.activeTabId)
+  const openTab = useTabStore((s) => s.openTab)
   const sessionState = useChatStore((s) => activeTabId ? s.sessions[activeTabId] : undefined)
   const chatState = sessionState?.chatState ?? 'idle'
   const slashCommands = sessionState?.slashCommands ?? []
@@ -83,6 +97,7 @@ export function ChatInput() {
     if (!isMemberSession) return
     setAttachments([])
     setPlusMenuOpen(false)
+    setTranscriptMenuOpen(false)
     setSlashMenuOpen(false)
     setFileSearchOpen(false)
   }, [isMemberSession, activeTabId])
@@ -99,11 +114,23 @@ export function ChatInput() {
     const handleClick = (event: MouseEvent) => {
       if (plusMenuRef.current && !plusMenuRef.current.contains(event.target as Node)) {
         setPlusMenuOpen(false)
+        setConnectorsMenuOpen(false)
       }
     }
     document.addEventListener('mousedown', handleClick)
     return () => document.removeEventListener('mousedown', handleClick)
   }, [plusMenuOpen])
+
+  useEffect(() => {
+    if (!transcriptMenuOpen) return
+    const handleClick = (event: MouseEvent) => {
+      if (transcriptMenuRef.current && !transcriptMenuRef.current.contains(event.target as Node)) {
+        setTranscriptMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleClick)
+    return () => document.removeEventListener('mousedown', handleClick)
+  }, [transcriptMenuOpen])
 
   useEffect(() => {
     if (!slashMenuOpen) return
@@ -139,7 +166,7 @@ export function ChatInput() {
   }, [fileSearchOpen])
 
   const filteredCommands = useMemo(() => {
-    const source = mergeSlashCommands(slashCommands, FALLBACK_SLASH_COMMANDS)
+    const source = mergeSlashCommands(slashCommands, [])
     if (!slashFilter) return source
     const lower = slashFilter.toLowerCase()
     return source.filter((command) => (
@@ -199,7 +226,7 @@ export function ChatInput() {
     // Extract filter text after @
     const filter = textBeforeCursor.slice(pos + 1)
     setAtFilter(filter)
-    setAtCursorPos(cursorPos)
+    setAtCursorPos(pos)
     setSlashMenuOpen(false)
     setFileSearchOpen(true)
   }, [])
@@ -215,6 +242,62 @@ export function ChatInput() {
     detectSlashTrigger(value, cursorPos)
     detectAtTrigger(value, cursorPos)
   }
+
+  const openSettingsPanel = useCallback((tab: SettingsTab) => {
+    setPendingSettingsTab(tab)
+    openTab(SETTINGS_TAB_ID, t('sidebar.settings'), 'settings')
+    setPlusMenuOpen(false)
+    setConnectorsMenuOpen(false)
+  }, [openTab, setPendingSettingsTab, t])
+
+  const appendFiles = useCallback((files: FileList | File[]) => {
+    let remainingSlots = MAX_ATTACHMENTS - attachments.length
+    let limitToastShown = false
+
+    Array.from(files).forEach((file) => {
+      if (remainingSlots <= 0) {
+        if (!limitToastShown) {
+          addToast({
+            type: 'warning',
+            message: t('chat.attachmentLimit', { limit: MAX_ATTACHMENTS }),
+          })
+          limitToastShown = true
+        }
+        return
+      }
+
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        addToast({
+          type: 'warning',
+          message: t('chat.attachmentTooLarge', {
+            name: file.name,
+            size: formatAttachmentSize(file.size),
+            limit: formatAttachmentSize(MAX_ATTACHMENT_BYTES),
+          }),
+        })
+        return
+      }
+
+      remainingSlots -= 1
+      const id = `att-${Date.now()}-${Math.random().toString(36).slice(2)}`
+      const isImage = file.type.startsWith('image/')
+      const reader = new FileReader()
+      reader.onload = () => {
+        setAttachments((prev) => [
+          ...prev,
+          {
+            id,
+            name: file.webkitRelativePath || file.name,
+            type: isImage ? 'image' : 'file',
+            mimeType: file.type || undefined,
+            previewUrl: isImage ? (reader.result as string) : undefined,
+            data: reader.result as string,
+          },
+        ])
+      }
+      reader.readAsDataURL(file)
+    })
+  }, [addToast, attachments.length, t])
 
   const selectSlashCommand = useCallback((command: string) => {
     const el = textareaRef.current
@@ -236,11 +319,14 @@ export function ChatInput() {
     const attachmentPayload: AttachmentRef[] = attachments.map((attachment) => ({
       type: attachment.type,
       name: attachment.name,
+      path: attachment.path,
       data: attachment.data,
       mimeType: attachment.mimeType,
     }))
 
-    sendMessage(activeTabId!, text, attachmentPayload)
+    const accepted = sendMessage(activeTabId!, text, attachmentPayload)
+    if (!accepted) return
+
     setInput('')
     setAttachments([])
     setPlusMenuOpen(false)
@@ -314,6 +400,24 @@ export function ChatInput() {
       event.preventDefault()
       const file = item.getAsFile()
       if (!file) continue
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        addToast({
+          type: 'warning',
+          message: t('chat.attachmentTooLarge', {
+            name: file.name || 'pasted image',
+            size: formatAttachmentSize(file.size),
+            limit: formatAttachmentSize(MAX_ATTACHMENT_BYTES),
+          }),
+        })
+        continue
+      }
+      if (attachments.length >= MAX_ATTACHMENTS) {
+        addToast({
+          type: 'warning',
+          message: t('chat.attachmentLimit', { limit: MAX_ATTACHMENTS }),
+        })
+        continue
+      }
 
       const id = `att-${Date.now()}-${Math.random().toString(36).slice(2)}`
       const reader = new FileReader()
@@ -340,27 +444,16 @@ export function ChatInput() {
     if (isMemberSession) return
     const files = event.target.files
     if (!files) return
+    appendFiles(files)
+    event.target.value = ''
+  }
 
-    Array.from(files).forEach((file) => {
-      const id = `att-${Date.now()}-${Math.random().toString(36).slice(2)}`
-      const isImage = file.type.startsWith('image/')
-      const reader = new FileReader()
-      reader.onload = () => {
-        setAttachments((prev) => [
-          ...prev,
-          {
-            id,
-            name: file.name,
-            type: isImage ? 'image' : 'file',
-            mimeType: file.type || undefined,
-            previewUrl: isImage ? (reader.result as string) : undefined,
-            data: reader.result as string,
-          },
-        ])
-      }
-      reader.readAsDataURL(file)
-    })
+  const handleFolderSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
+    if (isMemberSession) return
+    const files = event.target.files
+    if (!files) return
 
+    appendFiles(files)
     event.target.value = ''
   }
 
@@ -369,8 +462,7 @@ export function ChatInput() {
     if (isMemberSession) return
     const files = event.dataTransfer.files
     if (files.length > 0) {
-      const fakeEvent = { target: { files } } as React.ChangeEvent<HTMLInputElement>
-      handleFileSelect(fakeEvent)
+      appendFiles(files)
     }
   }
 
@@ -393,12 +485,21 @@ export function ChatInput() {
     })
   }
 
+  const transcriptOptions = useMemo(() => ([
+    { value: 'normal' as const, label: t('chat.transcriptNormal') },
+    { value: 'thinking' as const, label: t('chat.transcriptThinking') },
+    { value: 'verbose' as const, label: t('chat.transcriptVerbose') },
+    { value: 'summary' as const, label: t('chat.transcriptSummary') },
+  ]), [t])
+
   return (
-    <div className="bg-[#FAF9F5] px-4 py-4">
-      <div className="mx-auto max-w-[860px]">
+    <div className="bg-[#FCFBF8] px-0 pb-3 pt-2">
+      <div className="cc-fluid-column cc-fluid-column--chat mx-auto">
         <div
-          className="relative rounded-xl border border-[#dac1ba]/15 bg-white p-4 transition-colors focus-within:border-[var(--color-border-focus)]"
-          style={{ boxShadow: '0 4px 20px rgba(27, 28, 26, 0.04), 0 12px 40px rgba(27, 28, 26, 0.08)' }}
+          className={`relative border border-[#E4DDD4] bg-white transition-colors focus-within:border-[#D5CABD] ${
+            hasMessages ? 'rounded-[9px] px-3 py-1.5' : 'rounded-[16px] px-4 py-3'
+          }`}
+          style={{ boxShadow: hasMessages ? 'none' : '0 8px 28px rgba(31, 24, 18, 0.06)' }}
           onDragOver={(event) => event.preventDefault()}
           onDrop={handleDrop}
         >
@@ -407,11 +508,32 @@ export function ChatInput() {
               ref={fileSearchRef}
               cwd={gitInfo?.workDir || activeSession?.workDir || ''}
               filter={atFilter}
-              onSelect={(_path, name) => {
+              onSelect={(path, name) => {
                 if (atCursorPos >= 0) {
-                  // Insert name at cursor position, replacing filter text
-                  const newValue = `${input.slice(0, atCursorPos)}${name}${input.slice(atCursorPos)}`
+                  const hasExistingAttachment = attachments.some((attachment) => attachment.path === path)
+                  if (!hasExistingAttachment && attachments.length >= MAX_ATTACHMENTS) {
+                    addToast({
+                      type: 'warning',
+                      message: t('chat.attachmentLimit', { limit: MAX_ATTACHMENTS }),
+                    })
+                    return
+                  }
+
+                  const replacementEnd = atCursorPos + 1 + atFilter.length
+                  const newValue = `${input.slice(0, atCursorPos)}${name}${input.slice(replacementEnd)}`
                   const newCursorPos = atCursorPos + name.length
+                  setAttachments((prev) => {
+                    if (prev.some((attachment) => attachment.path === path)) return prev
+                    return [
+                      ...prev,
+                      {
+                        id: `att-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+                        name,
+                        type: 'file',
+                        path,
+                      },
+                    ]
+                  })
                   setInput(newValue)
                   setFileSearchOpen(false)
                   setAtFilter('')
@@ -488,24 +610,48 @@ export function ChatInput() {
             }
             disabled={isWorkspaceMissing}
             rows={1}
-            className="w-full resize-none bg-transparent py-2 pb-12 text-sm leading-relaxed text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-tertiary)] disabled:opacity-50"
+            className={`w-full resize-none bg-transparent py-0 text-[14px] text-[var(--color-text-primary)] outline-none placeholder:text-[#B5ACA2] disabled:opacity-50 ${
+              hasMessages ? 'min-h-[24px] pr-9 leading-6' : 'min-h-[48px] leading-7'
+            }`}
           />
 
-          <div className="absolute bottom-0 left-0 right-0 flex items-center justify-between border-t border-[#dac1ba]/10 px-3 py-3">
-            <div className="flex items-center gap-2">
+          {hasMessages && (
+            <button
+              onClick={!isMemberSession && isActive ? () => stopGeneration(activeTabId!) : handleSubmit}
+              disabled={!isMemberSession && isActive ? false : !canSubmit}
+              title={!isMemberSession && isActive ? t('chat.stopTitle') : undefined}
+              className={`absolute bottom-1.5 right-2 flex h-6 w-6 items-center justify-center rounded-[6px] border text-[#7E746A] transition-colors hover:bg-[#F4F0EA] disabled:opacity-30 ${
+                !isMemberSession && isActive ? 'border-[var(--color-error)]/30 text-[var(--color-error)]' : 'border-[#DCD4C9]'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[15px]">
+                {!isMemberSession && isActive ? 'stop' : 'arrow_upward'}
+              </span>
+            </button>
+          )}
+        </div>
+
+          <div className="mt-1 flex h-6 items-center justify-between px-0.5">
+            <div className="flex items-center gap-1">
               {!isMemberSession && (
                 <>
+                  <PermissionModeSelector />
+
                   <div ref={plusMenuRef} className="relative">
                     <button
-                      onClick={() => setPlusMenuOpen((value) => !value)}
+                      onClick={() => {
+                        setPlusMenuOpen((value) => !value)
+                        setTranscriptMenuOpen(false)
+                        setConnectorsMenuOpen(false)
+                      }}
                       aria-label="Open composer tools"
-                      className="rounded-[var(--radius-md)] p-1.5 text-[var(--color-text-secondary)] transition-colors hover:bg-[#F4F4F0]"
+                      className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[#6F665D] transition-colors hover:bg-[#F0ECE6]"
                     >
-                      <span className="material-symbols-outlined text-[18px]">add</span>
+                      <span className="material-symbols-outlined text-[15px]">add</span>
                     </button>
 
                     {plusMenuOpen && (
-                      <div className="absolute bottom-full left-0 z-50 mb-2 w-[240px] rounded-xl border border-[#dac1ba]/20 bg-white py-1 shadow-[0_18px_48px_rgba(27,28,26,0.12)]">
+                      <div className="absolute bottom-full left-0 z-50 mb-2 w-[248px] rounded-[16px] border border-[rgba(117,98,82,0.14)] bg-[rgba(255,255,255,0.985)] py-1.5 shadow-[0_16px_36px_rgba(49,39,28,0.12),0_3px_10px_rgba(49,39,28,0.08)] backdrop-blur-sm">
                         <button
                           onClick={() => {
                             fileInputRef.current?.click()
@@ -517,67 +663,174 @@ export function ChatInput() {
                           <span className="text-sm text-[var(--color-text-primary)]">{t('chat.addFiles')}</span>
                         </button>
                         <button
+                          onClick={() => {
+                            folderInputRef.current?.click()
+                            setPlusMenuOpen(false)
+                          }}
+                          className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[#F8F7F4]"
+                        >
+                          <span className="material-symbols-outlined text-[18px] text-[var(--color-text-secondary)]">folder</span>
+                          <span className="text-sm text-[var(--color-text-primary)]">{t('chat.addFolder')}</span>
+                        </button>
+                        <button
                           onClick={insertSlashCommand}
                           className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[#F8F7F4]"
                         >
                           <span className="w-[24px] text-center text-[18px] font-bold text-[var(--color-text-secondary)]">/</span>
                           <span className="text-sm text-[var(--color-text-primary)]">{t('chat.slashCommands')}</span>
                         </button>
+                        <div
+                          className="relative"
+                          onMouseEnter={() => setConnectorsMenuOpen(true)}
+                          onMouseLeave={() => setConnectorsMenuOpen(false)}
+                        >
+                          <button
+                            className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[#F8F7F4]"
+                          >
+                            <span className="material-symbols-outlined text-[18px] text-[var(--color-text-secondary)]">hub</span>
+                            <span className="flex-1 text-sm text-[var(--color-text-primary)]">{t('chat.connectors')}</span>
+                            <span className="material-symbols-outlined text-[16px] text-[var(--color-text-tertiary)]">chevron_right</span>
+                          </button>
+
+                          {connectorsMenuOpen && (
+                            <div className="absolute left-full top-0 ml-1.5 w-[210px] rounded-[16px] border border-[rgba(117,98,82,0.14)] bg-[rgba(255,255,255,0.985)] py-1.5 shadow-[0_16px_36px_rgba(49,39,28,0.12),0_3px_10px_rgba(49,39,28,0.08)] backdrop-blur-sm">
+                              <button
+                                onClick={() => openSettingsPanel('providers')}
+                                className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[#F8F7F4]"
+                              >
+                                <span className="material-symbols-outlined text-[18px] text-[var(--color-text-secondary)]">tune</span>
+                                <span className="text-sm text-[var(--color-text-primary)]">{t('chat.connectorsProviders')}</span>
+                              </button>
+                              <button
+                                onClick={() => openSettingsPanel('adapters')}
+                                className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[#F8F7F4]"
+                              >
+                                <span className="material-symbols-outlined text-[18px] text-[var(--color-text-secondary)]">cable</span>
+                                <span className="text-sm text-[var(--color-text-primary)]">{t('chat.connectorsAdapters')}</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          onClick={() => openSettingsPanel('skills')}
+                          className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[#F8F7F4]"
+                        >
+                          <span className="material-symbols-outlined text-[18px] text-[var(--color-text-secondary)]">extension</span>
+                          <span className="text-sm text-[var(--color-text-primary)]">{t('chat.addPlugins')}</span>
+                        </button>
                       </div>
                     )}
                   </div>
 
-                  <PermissionModeSelector />
+                  <div ref={transcriptMenuRef} className="relative">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTranscriptMenuOpen((value) => !value)
+                        setPlusMenuOpen(false)
+                        setConnectorsMenuOpen(false)
+                      }}
+                      className="flex h-6 items-center gap-0.5 rounded-[6px] px-1.5 text-[#6F665D] transition-colors hover:bg-[#F0ECE6]"
+                    >
+                      <span className="material-symbols-outlined text-[14px]">notes</span>
+                      <span className="material-symbols-outlined text-[12px] text-[#9B9188]">expand_more</span>
+                    </button>
+
+                    {transcriptMenuOpen && (
+                      <div className="absolute bottom-full left-0 z-50 mb-2 w-[212px] rounded-[16px] border border-[rgba(117,98,82,0.14)] bg-[rgba(255,255,255,0.985)] py-2 shadow-[0_16px_36px_rgba(49,39,28,0.12),0_3px_10px_rgba(49,39,28,0.08)] backdrop-blur-sm">
+                        <div className="flex items-center justify-between px-4 pb-1.5">
+                          <span className="text-[12px] text-[#8A7E73]">{t('chat.transcriptView')}</span>
+                          <div className="flex items-center gap-1">
+                            {['Ctrl', 'O'].map((chip) => (
+                              <span
+                                key={chip}
+                                className="rounded-[5px] border border-[rgba(117,98,82,0.12)] bg-[rgba(246,242,236,0.92)] px-1.5 py-[1px] text-[10px] leading-none text-[#8C8074]"
+                              >
+                                {chip}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="space-y-0.5 px-2">
+                          {transcriptOptions.map((option) => {
+                            const isSelected = transcriptView === option.value
+                            return (
+                              <button
+                                key={option.value}
+                                type="button"
+                                onClick={() => {
+                                  setTranscriptView(option.value)
+                                  setTranscriptMenuOpen(false)
+                                }}
+                                className={`flex h-8.5 w-full items-center rounded-[10px] px-2.5 text-left text-[13px] transition-colors ${
+                                  isSelected
+                                    ? 'bg-[rgba(244,239,232,0.92)] font-medium text-[#1F1A16]'
+                                    : 'text-[#302A26] hover:bg-[rgba(246,242,236,0.88)]'
+                                }`}
+                              >
+                                <span className="flex-1 truncate">{option.label}</span>
+                                {isSelected && (
+                                  <span className="material-symbols-outlined text-[15px] text-[#2C2622]">check</span>
+                                )}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                 </>
               )}
             </div>
 
             <div className="flex items-center gap-2">
               {!isMemberSession && <ModelSelector />}
-              <button
-                onClick={!isMemberSession && isActive ? () => stopGeneration(activeTabId!) : handleSubmit}
-                disabled={!isMemberSession && isActive ? false : !canSubmit}
-                title={!isMemberSession && isActive ? t('chat.stopTitle') : undefined}
-                className={`flex w-[112px] items-center justify-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition-all hover:opacity-90 disabled:opacity-30 ${
-                  !isMemberSession && isActive ? 'bg-[var(--color-error)]' : 'bg-[var(--color-brand)]'
-                }`}
-              >
-                <span className="material-symbols-outlined text-[14px]">
-                  {!isMemberSession && isActive ? 'stop' : 'arrow_forward'}
-                </span>
-                {!isMemberSession && isActive ? t('common.stop') : isMemberSession ? t('common.send') : t('common.run')}
-              </button>
+              {!hasMessages && (
+                <button
+                  onClick={!isMemberSession && isActive ? () => stopGeneration(activeTabId!) : handleSubmit}
+                  disabled={!isMemberSession && isActive ? false : !canSubmit}
+                  title={!isMemberSession && isActive ? t('chat.stopTitle') : undefined}
+                  className={`flex h-8 min-w-[96px] items-center justify-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold text-white transition-all hover:opacity-90 disabled:opacity-30 ${
+                    !isMemberSession && isActive ? 'bg-[var(--color-error)]' : 'bg-[var(--color-brand)]'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[14px]">
+                    {!isMemberSession && isActive ? 'stop' : 'arrow_forward'}
+                  </span>
+                  {!isMemberSession && isActive ? t('common.stop') : isMemberSession ? t('common.send') : t('common.run')}
+                </button>
+              )}
             </div>
           </div>
-        </div>
 
         <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleFileSelect} />
+        <input
+          ref={folderInputRef}
+          type="file"
+          multiple
+          className="hidden"
+          onChange={handleFolderSelect}
+          {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
+        />
 
-        {!isMemberSession && (
+        {!isMemberSession && !hasMessages && (
           <div className="mt-3 px-1">
-            {hasMessages ? (
-              <ProjectContextChip
-                workDir={gitInfo?.workDir || activeSession?.workDir}
-                repoName={gitInfo?.repoName || null}
-                branch={gitInfo?.branch || null}
-              />
-            ) : (
-              <DirectoryPicker
-                value={gitInfo?.workDir || activeSession?.workDir || ''}
-                onChange={async (newWorkDir) => {
-                  if (!activeTabId) return
-                  const oldId = activeTabId
-                  const { deleteSession, createSession } = useSessionStore.getState()
-                  const { replaceTabSession } = useTabStore.getState()
-                  const { disconnectSession, connectToSession } = useChatStore.getState()
-                  const newId = await createSession(newWorkDir)
-                  disconnectSession(oldId)
-                  replaceTabSession(oldId, newId)
-                  connectToSession(newId)
-                  deleteSession(oldId).catch(() => {})
-                }}
-              />
-            )}
+            <DirectoryPicker
+              value={gitInfo?.workDir || activeSession?.workDir || ''}
+              onChange={async (newWorkDir) => {
+                if (!activeTabId) return
+                const oldId = activeTabId
+                const { deleteSession, createSession } = useSessionStore.getState()
+                const { replaceTabSession } = useTabStore.getState()
+                const { disconnectSession, connectToSession } = useChatStore.getState()
+                const newId = await createSession(newWorkDir)
+                disconnectSession(oldId)
+                replaceTabSession(oldId, newId)
+                connectToSession(newId)
+                deleteSession(oldId).catch(() => {})
+              }}
+            />
           </div>
         )}
       </div>

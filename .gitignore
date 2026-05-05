@@ -25,6 +25,7 @@ e2e-*.png
 # Desktop build output
 desktop/dist/
 desktop/build-artifacts/
+desktop/.vite/
 desktop/src-tauri/binaries/
 desktop/src-tauri/target/
 desktop/src-tauri/gen/
@@ -41,9 +42,13 @@ docs/superpowers/
 
 # Temp server/web logs
 .tmp-*.log
+desktop/*.log
+desktop/*.out.log
+desktop/*.err.log
 
 # Debug / temp screenshots (root dir only)
 /*.png
+desktop/*.png
 bug_attachments/
 
 # Private keys & credentials

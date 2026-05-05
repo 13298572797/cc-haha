@@ -52,13 +52,17 @@ describe('WindowControls', () => {
 
     render(<WindowControls />)
 
+    let buttons: HTMLElement[] = []
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Minimize window' })).toBeInTheDocument()
+      buttons = screen.getAllByRole('button')
+      expect(buttons).toHaveLength(3)
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Minimize window' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Maximize window' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Close window' }))
+    const [minimizeButton, maximizeButton, closeButton] = buttons as [HTMLElement, HTMLElement, HTMLElement]
+
+    fireEvent.click(minimizeButton)
+    fireEvent.click(maximizeButton)
+    fireEvent.click(closeButton)
 
     await waitFor(() => {
       expect(minimize).toHaveBeenCalledTimes(1)

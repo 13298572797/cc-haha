@@ -84,6 +84,7 @@ const initialState = useChatStore.getState()
 describe('chatStore history mapping', () => {
   beforeEach(() => {
     sendMock.mockReset()
+    sendMock.mockReturnValue(true)
     getMemberBySessionIdMock.mockReset()
     getMemberBySessionIdMock.mockReturnValue(null)
     sendMessageToMemberMock.mockReset()
@@ -206,6 +207,59 @@ describe('chatStore history mapping', () => {
     ])
   })
 
+  it('turns SendUserMessage tool attachments into downloadable assistant file messages', () => {
+    const messages: MessageEntry[] = [
+      {
+        id: 'assistant-1',
+        type: 'assistant',
+        timestamp: '2026-04-06T00:00:00.000Z',
+        model: 'gpt-5.4',
+        content: [
+          {
+            type: 'tool_use',
+            name: 'SendUserMessage',
+            id: 'tool-1',
+            input: {
+              message: '我把文件发到当前对话里了。',
+              attachments: ['C:\\Users\\Administrator\\Desktop\\CLAW CODE\\九年级化学试卷.docx'],
+            },
+          },
+        ],
+      },
+      {
+        id: 'tool-1-result',
+        type: 'tool_result',
+        timestamp: '2026-04-06T00:00:01.000Z',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 'tool-1',
+            is_error: false,
+            content: {
+              message: '我把文件发到当前对话里了。',
+              attachments: [
+                {
+                  path: '\\\\?\\C:\\Users\\Administrator\\Desktop\\CLAW CODE\\九年级化学试卷.docx',
+                  size: 41584,
+                  isImage: false,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ]
+
+    const mapped = mapHistoryMessagesToUiMessages(messages)
+    const fileMessage = mapped.find((message) => message.type === 'assistant_text')
+
+    expect(fileMessage).toMatchObject({
+      type: 'assistant_text',
+      content: expect.stringContaining('九年级化学试卷.docx'),
+    })
+    expect(fileMessage?.content).toContain('C:\\Users\\Administrator\\Desktop\\CLAW CODE\\九年级化学试卷.docx')
+  })
+
   it('sends permission mode updates to the active session only', () => {
     useChatStore.getState().setSessionPermissionMode('nonexistent-session', 'acceptEdits')
     expect(sendMock).not.toHaveBeenCalled()
@@ -287,6 +341,52 @@ describe('chatStore history mapping', () => {
     })
   })
 
+  it('turns artifact_created events into one downloadable assistant file message', () => {
+    useChatStore.setState({
+      sessions: {
+        [TEST_SESSION_ID]: {
+          messages: [],
+          chatState: 'idle',
+          connectionState: 'connected',
+          streamingText: '',
+          streamingToolInput: '',
+          activeToolUseId: null,
+          activeToolName: null,
+          activeThinkingId: null,
+          pendingPermission: null,
+          tokenUsage: { input_tokens: 0, output_tokens: 0 },
+          elapsedSeconds: 0,
+          statusVerb: '',
+          slashCommands: [],
+          agentTaskNotifications: {},
+          elapsedTimer: null,
+        },
+      },
+    })
+
+    const event = {
+      type: 'artifact_created' as const,
+      artifacts: [
+        {
+          path: 'C:\\Users\\Administrator\\Desktop\\CLAW CODE\\exam.docx',
+          name: 'exam.docx',
+          size: 1024,
+          mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        },
+      ],
+    }
+
+    useChatStore.getState().handleServerMessage(TEST_SESSION_ID, event)
+    useChatStore.getState().handleServerMessage(TEST_SESSION_ID, event)
+
+    const messages = useChatStore.getState().sessions[TEST_SESSION_ID]?.messages ?? []
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({
+      type: 'assistant_text',
+      content: expect.stringContaining('exam.docx'),
+    })
+  })
+
   it('flushes the previous assistant draft before starting a new user turn', () => {
     useChatStore.setState({
       sessions: {
@@ -323,6 +423,43 @@ describe('chatStore history mapping', () => {
       },
     ])
     expect(useChatStore.getState().sessions[TEST_SESSION_ID]?.streamingText).toBe('')
+  })
+
+  it('does not show a user message as sent when the websocket send fails', () => {
+    sendMock.mockReturnValue(false)
+    useChatStore.setState({
+      sessions: {
+        [TEST_SESSION_ID]: {
+          messages: [],
+          chatState: 'idle',
+          connectionState: 'disconnected',
+          streamingText: '',
+          streamingToolInput: '',
+          activeToolUseId: null,
+          activeToolName: null,
+          activeThinkingId: null,
+          pendingPermission: null,
+          tokenUsage: { input_tokens: 0, output_tokens: 0 },
+          elapsedSeconds: 0,
+          statusVerb: '',
+          slashCommands: [],
+          agentTaskNotifications: {},
+          elapsedTimer: null,
+        },
+      },
+    })
+
+    const accepted = useChatStore.getState().sendMessage(TEST_SESSION_ID, '你好')
+    const session = useChatStore.getState().sessions[TEST_SESSION_ID]
+
+    expect(accepted).toBe(false)
+    expect(session?.chatState).toBe('idle')
+    expect(session?.connectionState).toBe('reconnecting')
+    expect(session?.messages).toHaveLength(1)
+    expect(session?.messages[0]).toMatchObject({
+      type: 'error',
+      code: 'USER_MESSAGE_NOT_SENT',
+    })
   })
 
   it('routes member-session messages through team mailbox delivery instead of websocket', async () => {

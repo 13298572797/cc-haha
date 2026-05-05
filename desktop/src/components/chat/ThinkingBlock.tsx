@@ -1,10 +1,22 @@
 import { useState, useEffect, useRef } from 'react'
 import { useTranslation } from '../../i18n'
 
-export function ThinkingBlock({ content, isActive = false }: { content: string; isActive?: boolean }) {
+export function ThinkingBlock({
+  content,
+  isActive = false,
+  defaultExpanded = false,
+}: {
+  content: string
+  isActive?: boolean
+  defaultExpanded?: boolean
+}) {
   const t = useTranslation()
-  const [expanded, setExpanded] = useState(false)
+  const [expanded, setExpanded] = useState(defaultExpanded)
   const contentRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    setExpanded(defaultExpanded)
+  }, [defaultExpanded])
 
   useEffect(() => {
     if (expanded && isActive && contentRef.current) {

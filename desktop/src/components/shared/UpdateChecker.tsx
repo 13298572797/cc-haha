@@ -29,11 +29,6 @@ export function UpdateChecker() {
         const available = await check()
         if (available) {
           setUpdate({ version: available.version, downloading: false, progress: 0 })
-          addToast({
-            type: 'info',
-            message: t('update.newVersion', { version: available.version }),
-            duration: 0, // persist until dismissed
-          })
         }
       } catch {
         // Updater not configured or no network — silently ignore
@@ -43,7 +38,7 @@ export function UpdateChecker() {
     // Check after a short delay so UI loads first
     const timer = setTimeout(checkForUpdate, 5000)
     return () => clearTimeout(timer)
-  }, [addToast])
+  }, [])
 
   if (!update || !isTauri) return null
 
@@ -80,32 +75,32 @@ export function UpdateChecker() {
   }
 
   return (
-    <div className="fixed top-4 right-4 z-[200] max-w-xs">
-      <div className="bg-[var(--color-surface-container-low)] border border-[var(--color-border)] rounded-[var(--radius-lg)] shadow-[var(--shadow-dropdown)] p-4">
-        <p className="text-sm font-medium text-[var(--color-text-primary)]">
+    <div className="fixed bottom-5 right-5 z-[200] max-w-[220px]">
+      <div className="rounded-2xl border border-[rgba(131,111,94,0.14)] bg-[rgba(255,255,255,0.82)] p-3 shadow-[0_14px_34px_rgba(44,33,24,0.08)] backdrop-blur-xl">
+        <p className="text-[13px] font-medium text-[var(--color-text-primary)]">
           {t('update.available', { version: update.version })}
         </p>
         {update.downloading ? (
           <div className="mt-2">
-            <div className="h-1.5 bg-[var(--color-surface)] rounded-full overflow-hidden">
+            <div className="h-1.5 overflow-hidden rounded-full bg-[rgba(88,71,57,0.08)]">
               <div
                 className="h-full bg-[var(--color-text-accent)] transition-all duration-300"
                 style={{ width: `${Math.min(update.progress, 100)}%` }}
               />
             </div>
-            <p className="text-xs text-[var(--color-text-tertiary)] mt-1">{t('update.downloading')}</p>
+            <p className="mt-1 text-[11px] text-[var(--color-text-tertiary)]">{t('update.downloading')}</p>
           </div>
         ) : (
-          <div className="mt-2 flex gap-2">
+          <div className="mt-2 flex items-center gap-2">
             <button
               onClick={handleUpdate}
-              className="px-3 py-1 text-xs font-medium rounded-[var(--radius-md)] bg-[var(--color-text-accent)] text-white hover:opacity-90 transition-opacity"
+              className="rounded-full bg-[var(--color-text-accent)] px-3 py-1.5 text-[11px] font-medium text-white transition-opacity hover:opacity-90"
             >
               {t('update.now')}
             </button>
             <button
               onClick={() => setUpdate(null)}
-              className="px-3 py-1 text-xs text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)] transition-colors"
+              className="px-2 py-1 text-[11px] text-[var(--color-text-tertiary)] transition-colors hover:text-[var(--color-text-primary)]"
             >
               {t('update.later')}
             </button>

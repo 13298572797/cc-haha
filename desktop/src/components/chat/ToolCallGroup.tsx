@@ -201,34 +201,35 @@ function ToolCallGroupMulti({ toolCalls, resultMap, childToolCallsByParent, isSt
   }, [hasNestedToolCalls, isStreaming])
 
   return (
-    <div className="mb-2 ml-10">
+    <div className="mb-2">
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
-        className="flex w-full items-center gap-2 rounded-lg border border-[var(--color-border)]/40 bg-[var(--color-surface-container-low)] px-3 py-1.5 text-left transition-colors hover:bg-[var(--color-surface-container-high)]"
+        className="group/tool inline-flex max-w-full items-center gap-1 rounded-[6px] px-1 py-0.5 text-left text-[13px] leading-5 text-[#7D7268] transition-colors hover:bg-[#F3EEE7] hover:text-[#4B423A]"
       >
-        <span className="material-symbols-outlined text-[14px] text-[var(--color-outline)]">
-          {expanded ? 'expand_less' : 'expand_more'}
-        </span>
-        <span className="flex-1 truncate text-[12px] text-[var(--color-text-secondary)]">
+        <span className="truncate">
           {summary}
         </span>
         {!isStreaming && allComplete && !errorPresent && (
-          <span className="material-symbols-outlined text-[14px] text-[var(--color-success)]">check_circle</span>
+          <span className="material-symbols-outlined shrink-0 text-[14px] text-[#A0968C]">check_circle</span>
         )}
         {!isStreaming && errorPresent && (
-          <span className="material-symbols-outlined text-[14px] text-[var(--color-error)]">error</span>
+          <span className="material-symbols-outlined shrink-0 text-[14px] text-[var(--color-error)]">error</span>
         )}
         {!isStreaming && !allComplete && !errorPresent && (
-          <span className="material-symbols-outlined text-[14px] text-[var(--color-outline)]">pending</span>
+          <span className="material-symbols-outlined shrink-0 text-[14px] text-[#A0968C]">pending</span>
         )}
         {isStreaming && (
-          <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-brand)] animate-pulse-dot" />
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#D06743] animate-pulse-dot" />
         )}
+        <span className="material-symbols-outlined shrink-0 text-[14px] text-[#A0968C]">
+          {expanded ? 'expand_more' : 'chevron_right'}
+        </span>
       </button>
 
       {expanded && (
-        <div className="mt-1.5 space-y-1">
+        <div className="mt-1.5 max-h-[280px] overflow-y-auto rounded-[10px] border border-[#ECE6DE] bg-[#F6F5F1] px-3 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]">
+          <div className="space-y-1">
           {toolCalls.map((tc) => {
             return (
               <ToolCallTree
@@ -240,6 +241,7 @@ function ToolCallGroupMulti({ toolCalls, resultMap, childToolCallsByParent, isSt
               />
             )
           })}
+          </div>
         </div>
       )}
     </div>

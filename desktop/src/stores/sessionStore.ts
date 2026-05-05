@@ -13,6 +13,7 @@ type SessionStore = {
   fetchSessions: (project?: string) => Promise<void>
   createSession: (workDir?: string) => Promise<string>
   deleteSession: (id: string) => Promise<void>
+  archiveSession: (id: string) => Promise<void>
   renameSession: (id: string, title: string) => Promise<void>
   updateSessionTitle: (id: string, title: string) => void
   setActiveSession: (id: string | null) => void
@@ -74,6 +75,14 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
 
   deleteSession: async (id: string) => {
     await sessionsApi.delete(id)
+    set((s) => ({
+      sessions: s.sessions.filter((session) => session.id !== id),
+      activeSessionId: s.activeSessionId === id ? null : s.activeSessionId,
+    }))
+  },
+
+  archiveSession: async (id: string) => {
+    await sessionsApi.archive(id)
     set((s) => ({
       sessions: s.sessions.filter((session) => session.id !== id),
       activeSessionId: s.activeSessionId === id ? null : s.activeSessionId,

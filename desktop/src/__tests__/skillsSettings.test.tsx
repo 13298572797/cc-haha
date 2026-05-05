@@ -20,7 +20,6 @@ vi.mock('../stores/providerStore', () => ({
     fetchProviders: vi.fn(),
     deleteProvider: vi.fn(),
     activateProvider: vi.fn(),
-    activateOfficial: vi.fn(),
     testProvider: vi.fn(),
     createProvider: vi.fn(),
     updateProvider: vi.fn(),

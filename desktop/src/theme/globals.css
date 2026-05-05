@@ -187,6 +187,30 @@
   --radius-full: 9999px;
 }
 
+:root[data-font='anthropic'] {
+  --font-headline: 'Inter', sans-serif;
+  --font-body: 'Inter', sans-serif;
+  --font-label: 'Inter', sans-serif;
+}
+
+:root[data-font='sans'] {
+  --font-headline: 'Manrope', sans-serif;
+  --font-body: 'Inter', sans-serif;
+  --font-label: 'Inter', sans-serif;
+}
+
+:root[data-font='system'] {
+  --font-headline: 'Segoe UI', system-ui, sans-serif;
+  --font-body: 'Segoe UI', system-ui, sans-serif;
+  --font-label: 'Segoe UI', system-ui, sans-serif;
+}
+
+:root[data-font='dyslexic'] {
+  --font-headline: Verdana, 'Segoe UI', system-ui, sans-serif;
+  --font-body: Verdana, 'Segoe UI', system-ui, sans-serif;
+  --font-label: Verdana, 'Segoe UI', system-ui, sans-serif;
+}
+
 /* ─── Material Symbols ─────────────────────────────────────────── */
 .material-symbols-outlined {
   font-family: 'Material Symbols Outlined';
@@ -228,6 +252,31 @@ html, body, #root {
 }
 button, input, textarea, select, a, [role="button"] {
   -webkit-app-region: no-drag;
+}
+
+[data-no-window-drag] {
+  -webkit-app-region: no-drag;
+}
+
+.cc-fluid-column {
+  width: min(calc(100% - clamp(28px, 7vw, 88px)), 940px);
+  max-width: 100%;
+}
+
+.cc-fluid-column--chat {
+  width: min(calc(100% - clamp(24px, 6vw, 72px)), 900px);
+}
+
+.cc-fluid-column--overview {
+  width: min(calc(100% - clamp(32px, 8vw, 96px)), 700px);
+}
+
+@media (max-width: 720px) {
+  .cc-fluid-column,
+  .cc-fluid-column--chat,
+  .cc-fluid-column--overview {
+    width: calc(100% - 24px);
+  }
 }
 
 /* Custom shadow from prototype */

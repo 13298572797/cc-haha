@@ -1,8 +1,38 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
-import { computerUseApi, type ComputerUseStatus, type SetupResult, type InstalledApp, type AuthorizedApp } from '../api/computerUse'
+import { useState, useEffect, useCallback, useMemo, type ReactNode } from 'react'
+import { ApiError } from '../api/client'
+import {
+  computerUseApi,
+  type ComputerUseStatus,
+  type SetupResult,
+  type InstalledApp,
+  type AuthorizedApp,
+  type ComputerUseDisplay,
+  type ComputerUseCursorPosition,
+  type ComputerUseFrontmostApp,
+  type ComputerUseRunningApp,
+  type ComputerUseScreenshotResult,
+  type ComputerUseRuntimeCommand,
+} from '../api/computerUse'
+import { Button } from '../components/shared/Button'
 import { useTranslation } from '../i18n'
 
 type CheckState = 'loading' | 'ready' | 'error'
+type RuntimeKey = 'displays' | 'cursor' | 'frontmost' | 'screenshot' | 'runningApps'
+type RuntimeTone = 'ready' | 'neutral' | 'error'
+
+type RuntimeState = {
+  loading: boolean
+  error: string | null
+  result: unknown
+  refreshedAt: number | null
+}
+
+type RuntimeStatus = {
+  label: string
+  tone: RuntimeTone
+}
+
+type RuntimeDiagnostics = Record<RuntimeKey, RuntimeState>
 
 function StatusIcon({ ok }: { ok: boolean | null }) {
   if (ok === null) {
@@ -27,6 +57,105 @@ function StatusRow({ label, ok, detail }: { label: string; ok: boolean | null; d
   )
 }
 
+function createInitialRuntimeDiagnostics(): RuntimeDiagnostics {
+  return {
+    displays: { loading: false, error: null, result: null, refreshedAt: null },
+    cursor: { loading: false, error: null, result: null, refreshedAt: null },
+    frontmost: { loading: false, error: null, result: null, refreshedAt: null },
+    screenshot: { loading: false, error: null, result: null, refreshedAt: null },
+    runningApps: { loading: false, error: null, result: null, refreshedAt: null },
+  }
+}
+
+function getErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (typeof error.body === 'string' && error.body.trim()) {
+      return error.body
+    }
+    if (error.body && typeof error.body === 'object') {
+      const body = error.body as { error?: unknown; message?: unknown }
+      if (typeof body.message === 'string' && body.message.trim()) return body.message
+      if (typeof body.error === 'string' && body.error.trim()) return body.error
+    }
+  }
+  if (error instanceof Error && error.message.trim()) {
+    return error.message
+  }
+  return 'Request failed'
+}
+
+function formatRuntimeTimestamp(value: number | null) {
+  if (!value) return null
+  return new Date(value).toLocaleTimeString()
+}
+
+function formatJson(value: unknown) {
+  return JSON.stringify(value, null, 2)
+}
+
+function RuntimeCard({
+  icon,
+  title,
+  description,
+  status,
+  loading,
+  error,
+  lastUpdated,
+  actionLabel,
+  onAction,
+  children,
+}: {
+  icon: string
+  title: string
+  description: string
+  status: RuntimeStatus
+  loading: boolean
+  error: string | null
+  lastUpdated: string | null
+  actionLabel: string
+  onAction: () => void
+  children: ReactNode
+}) {
+  const toneClasses: Record<RuntimeTone, string> = {
+    ready: 'bg-green-500/10 text-green-600',
+    neutral: 'bg-[var(--color-surface-container-high)] text-[var(--color-text-secondary)]',
+    error: 'bg-red-500/10 text-red-400',
+  }
+
+  return (
+    <div className="space-y-4 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface-container-low)] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="material-symbols-outlined text-[18px] text-[var(--color-text-secondary)]">{icon}</span>
+            <h4 className="text-sm font-semibold text-[var(--color-text-primary)]">{title}</h4>
+            <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${toneClasses[status.tone]}`}>
+              {loading && <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-current" />}
+              {status.label}
+            </span>
+          </div>
+          <p className="mt-1 text-xs text-[var(--color-text-secondary)]">{description}</p>
+        </div>
+        <Button variant="secondary" size="sm" onClick={onAction} loading={loading}>
+          {actionLabel}
+        </Button>
+      </div>
+
+      {error && (
+        <div className="rounded-xl border border-red-500/20 bg-red-500/5 px-3 py-2 text-xs text-red-400">
+          {error}
+        </div>
+      )}
+
+      {children}
+
+      {lastUpdated && (
+        <div className="text-[11px] text-[var(--color-text-tertiary)]">{lastUpdated}</div>
+      )}
+    </div>
+  )
+}
+
 async function openSystemSettings(pane: 'Privacy_ScreenCapture' | 'Privacy_Accessibility') {
   await computerUseApi.openSettings(pane)
 }
@@ -47,6 +176,9 @@ export function ComputerUseSettings() {
   const [searchQuery, setSearchQuery] = useState('')
   const [clipboardAccess, setClipboardAccess] = useState(true)
   const [systemKeys, setSystemKeys] = useState(true)
+  const [runtimeDiagnostics, setRuntimeDiagnostics] = useState<RuntimeDiagnostics>(() => createInitialRuntimeDiagnostics())
+  const [runtimeRefreshing, setRuntimeRefreshing] = useState(false)
+  const [showAdvancedRuntime, setShowAdvancedRuntime] = useState(false)
 
   const fetchStatus = useCallback(async () => {
     setCheckState('loading')
@@ -88,6 +220,68 @@ export function ComputerUseSettings() {
     if (envReady) fetchApps()
   }, [envReady, fetchApps])
 
+  const patchRuntimeState = useCallback((key: RuntimeKey, patch: Partial<RuntimeState>) => {
+    setRuntimeDiagnostics((current) => ({
+      ...current,
+      [key]: {
+        ...current[key],
+        ...patch,
+      },
+    }))
+  }, [])
+
+  const runRuntimeCommand = useCallback(async <T,>(key: RuntimeKey, command: ComputerUseRuntimeCommand) => {
+    patchRuntimeState(key, { loading: true, error: null })
+    try {
+      const response = await computerUseApi.runtime<T>(command)
+      patchRuntimeState(key, {
+        loading: false,
+        error: null,
+        result: response.result,
+        refreshedAt: Date.now(),
+      })
+      return response.result
+    } catch (error) {
+      patchRuntimeState(key, {
+        loading: false,
+        error: getErrorMessage(error),
+        result: null,
+      })
+      return null
+    }
+  }, [patchRuntimeState])
+
+  const runtimeReady = Boolean(envReady && status?.supported)
+
+  const runRuntimeBaseline = useCallback(async () => {
+    if (!runtimeReady) return
+    setRuntimeRefreshing(true)
+    await Promise.all([
+      runRuntimeCommand<ComputerUseDisplay[]>('displays', 'list_displays'),
+      runRuntimeCommand<ComputerUseCursorPosition>('cursor', 'cursor_position'),
+      runRuntimeCommand<ComputerUseFrontmostApp>('frontmost', 'frontmost_app'),
+    ])
+    setRuntimeRefreshing(false)
+  }, [runRuntimeCommand, runtimeReady])
+
+  const captureRuntimeScreenshot = useCallback(async () => {
+    await runRuntimeCommand<ComputerUseScreenshotResult>('screenshot', 'screenshot')
+  }, [runRuntimeCommand])
+
+  const inspectRunningApps = useCallback(async () => {
+    await runRuntimeCommand<ComputerUseRunningApp[]>('runningApps', 'list_running_apps')
+  }, [runRuntimeCommand])
+
+  useEffect(() => {
+    if (!runtimeReady) {
+      setRuntimeDiagnostics(createInitialRuntimeDiagnostics())
+      setRuntimeRefreshing(false)
+      setShowAdvancedRuntime(false)
+      return
+    }
+    void runRuntimeBaseline()
+  }, [runRuntimeBaseline, runtimeReady])
+
   const handleSetup = async () => {
     setSetupRunning(true)
     setSetupResult(null)
@@ -97,7 +291,7 @@ export function ComputerUseSettings() {
       await fetchStatus()
       if (result.success) await fetchApps()
     } catch {
-      setSetupResult({ success: false, steps: [{ name: 'error', ok: false, message: 'Request failed' }] })
+      setSetupResult({ success: false, steps: [{ name: 'error', ok: false, message: t('settings.computerUse.requestFailed') }] })
     } finally {
       setSetupRunning(false)
     }
@@ -121,7 +315,7 @@ export function ComputerUseSettings() {
     setAuthorizedApps(newAuthorized)
 
     // Auto-save
-    computerUseApi.setAuthorizedApps({
+    void computerUseApi.setAuthorizedApps({
       authorizedApps: newAuthorized,
       grantFlags: { clipboardRead: clipboardAccess, clipboardWrite: clipboardAccess, systemKeyCombos: systemKeys },
     }).then(() => {
@@ -134,7 +328,7 @@ export function ComputerUseSettings() {
     if (flag === 'clipboard') setClipboardAccess(value)
     else setSystemKeys(value)
 
-    computerUseApi.setAuthorizedApps({
+    void computerUseApi.setAuthorizedApps({
       authorizedApps,
       grantFlags: {
         clipboardRead: flag === 'clipboard' ? value : clipboardAccess,
@@ -153,6 +347,11 @@ export function ComputerUseSettings() {
   const accessibilityNeedsAttention = status?.permissions.accessibility === false
   const screenRecordingNeedsAttention = status?.permissions.screenRecording === false
   const screenRecordingReady = status ? status.permissions.screenRecording !== false : null
+  const displays = runtimeDiagnostics.displays.result as ComputerUseDisplay[] | null
+  const cursor = runtimeDiagnostics.cursor.result as ComputerUseCursorPosition | null
+  const frontmostApp = runtimeDiagnostics.frontmost.result as ComputerUseFrontmostApp | null
+  const screenshot = runtimeDiagnostics.screenshot.result as ComputerUseScreenshotResult | null
+  const runningApps = runtimeDiagnostics.runningApps.result as ComputerUseRunningApp[] | null
 
   // Filter apps by search query
   const filteredApps = useMemo(() => {
@@ -173,8 +372,16 @@ export function ComputerUseSettings() {
     })
   }, [filteredApps, authorizedBundleIds])
 
+  const getRuntimeStatus = (key: RuntimeKey): RuntimeStatus => {
+    const state = runtimeDiagnostics[key]
+    if (state.loading) return { label: t('common.loading'), tone: 'neutral' }
+    if (state.error) return { label: t('settings.computerUse.runtimeStatusFailed'), tone: 'error' }
+    if (state.refreshedAt) return { label: t('settings.computerUse.runtimeStatusReady'), tone: 'ready' }
+    return { label: t('settings.computerUse.runtimeStatusIdle'), tone: 'neutral' }
+  }
+
   return (
-    <div className="max-w-2xl space-y-6">
+    <div className="max-w-4xl space-y-6">
       {/* Title */}
       <div>
         <h2 className="text-lg font-semibold text-[var(--color-text-primary)]">
@@ -191,7 +398,7 @@ export function ComputerUseSettings() {
         </div>
       ) : checkState === 'error' ? (
         <div className="py-8 text-center text-sm text-red-400">
-          Failed to check status.
+          {t('settings.computerUse.statusCheckFailed')}
           <button onClick={fetchStatus} className="ml-2 underline">{t('common.retry')}</button>
         </div>
       ) : status ? (
@@ -317,6 +524,237 @@ export function ComputerUseSettings() {
           </div>
 
           {/* ─── App Authorization Section ─── */}
+          {runtimeReady && (
+            <div className="space-y-4 pt-4 border-t border-[var(--color-border)]">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-semibold text-[var(--color-text-primary)]">
+                    {t('settings.computerUse.runtimeTitle')}
+                  </h3>
+                  <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
+                    {t('settings.computerUse.runtimeDescription')}
+                  </p>
+                </div>
+                <Button variant="secondary" size="sm" onClick={() => void runRuntimeBaseline()} loading={runtimeRefreshing}>
+                  {t('settings.computerUse.runtimeRefresh')}
+                </Button>
+              </div>
+
+              <div className="grid gap-4 xl:grid-cols-2">
+                <RuntimeCard
+                  icon="desktop_windows"
+                  title={t('settings.computerUse.runtimeDisplayTitle')}
+                  description={t('settings.computerUse.runtimeDisplayDescription')}
+                  status={getRuntimeStatus('displays')}
+                  loading={runtimeDiagnostics.displays.loading}
+                  error={runtimeDiagnostics.displays.error}
+                  lastUpdated={
+                    formatRuntimeTimestamp(runtimeDiagnostics.displays.refreshedAt)
+                      ? `${t('settings.computerUse.runtimeLastUpdated')} ${formatRuntimeTimestamp(runtimeDiagnostics.displays.refreshedAt)}`
+                      : null
+                  }
+                  actionLabel={t('common.retry')}
+                  onAction={() => void runRuntimeCommand<ComputerUseDisplay[]>('displays', 'list_displays')}
+                >
+                  {displays && displays.length > 0 ? (
+                    <div className="space-y-3">
+                      <div className="text-sm font-medium text-[var(--color-text-primary)]">
+                        {t('settings.computerUse.runtimeDisplayCount', { count: displays.length })}
+                      </div>
+                      <div className="space-y-2">
+                        {displays.slice(0, 3).map((display) => (
+                          <div key={`${display.displayId}-${display.id}`} className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-medium text-[var(--color-text-primary)]">{display.label || display.name}</span>
+                              {display.isPrimary && (
+                                <span className="rounded-full bg-[var(--color-brand)]/10 px-2 py-0.5 text-[11px] font-medium text-[var(--color-brand)]">
+                                  {t('settings.computerUse.runtimePrimary')}
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-1 text-xs text-[var(--color-text-secondary)]">
+                              {display.width} × {display.height} · {t('settings.computerUse.runtimeOrigin')} ({display.originX}, {display.originY})
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      <details className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2.5">
+                        <summary className="cursor-pointer text-xs font-medium text-[var(--color-text-secondary)]">
+                          {t('settings.computerUse.runtimeRawData')}
+                        </summary>
+                        <pre className="mt-2 overflow-x-auto text-[11px] leading-5 text-[var(--color-text-secondary)]">{formatJson(displays)}</pre>
+                      </details>
+                    </div>
+                  ) : (
+                    <div className="text-sm text-[var(--color-text-tertiary)]">{t('settings.computerUse.runtimeNoData')}</div>
+                  )}
+                </RuntimeCard>
+
+                <RuntimeCard
+                  icon="my_location"
+                  title={t('settings.computerUse.runtimeCursorTitle')}
+                  description={t('settings.computerUse.runtimeCursorDescription')}
+                  status={getRuntimeStatus('cursor')}
+                  loading={runtimeDiagnostics.cursor.loading}
+                  error={runtimeDiagnostics.cursor.error}
+                  lastUpdated={
+                    formatRuntimeTimestamp(runtimeDiagnostics.cursor.refreshedAt)
+                      ? `${t('settings.computerUse.runtimeLastUpdated')} ${formatRuntimeTimestamp(runtimeDiagnostics.cursor.refreshedAt)}`
+                      : null
+                  }
+                  actionLabel={t('common.retry')}
+                  onAction={() => void runRuntimeCommand<ComputerUseCursorPosition>('cursor', 'cursor_position')}
+                >
+                  {cursor ? (
+                    <div className="space-y-3">
+                      <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2.5">
+                        <div className="text-xs text-[var(--color-text-secondary)]">{t('settings.computerUse.runtimePosition')}</div>
+                        <div className="mt-1 text-lg font-semibold text-[var(--color-text-primary)]">
+                          X {cursor.x} · Y {cursor.y}
+                        </div>
+                      </div>
+                      <details className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2.5">
+                        <summary className="cursor-pointer text-xs font-medium text-[var(--color-text-secondary)]">
+                          {t('settings.computerUse.runtimeRawData')}
+                        </summary>
+                        <pre className="mt-2 overflow-x-auto text-[11px] leading-5 text-[var(--color-text-secondary)]">{formatJson(cursor)}</pre>
+                      </details>
+                    </div>
+                  ) : (
+                    <div className="text-sm text-[var(--color-text-tertiary)]">{t('settings.computerUse.runtimeNoData')}</div>
+                  )}
+                </RuntimeCard>
+
+                <RuntimeCard
+                  icon="apps"
+                  title={t('settings.computerUse.runtimeFrontmostTitle')}
+                  description={t('settings.computerUse.runtimeFrontmostDescription')}
+                  status={getRuntimeStatus('frontmost')}
+                  loading={runtimeDiagnostics.frontmost.loading}
+                  error={runtimeDiagnostics.frontmost.error}
+                  lastUpdated={
+                    formatRuntimeTimestamp(runtimeDiagnostics.frontmost.refreshedAt)
+                      ? `${t('settings.computerUse.runtimeLastUpdated')} ${formatRuntimeTimestamp(runtimeDiagnostics.frontmost.refreshedAt)}`
+                      : null
+                  }
+                  actionLabel={t('common.retry')}
+                  onAction={() => void runRuntimeCommand<ComputerUseFrontmostApp>('frontmost', 'frontmost_app')}
+                >
+                  {frontmostApp ? (
+                    <div className="space-y-3">
+                      <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2.5">
+                        <div className="text-sm font-semibold text-[var(--color-text-primary)]">{frontmostApp.displayName}</div>
+                        <div className="mt-1 text-xs text-[var(--color-text-secondary)]">
+                          {t('settings.computerUse.runtimeBundle')} {frontmostApp.bundleId}
+                        </div>
+                      </div>
+                      <details className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2.5">
+                        <summary className="cursor-pointer text-xs font-medium text-[var(--color-text-secondary)]">
+                          {t('settings.computerUse.runtimeRawData')}
+                        </summary>
+                        <pre className="mt-2 overflow-x-auto text-[11px] leading-5 text-[var(--color-text-secondary)]">{formatJson(frontmostApp)}</pre>
+                      </details>
+                    </div>
+                  ) : (
+                    <div className="text-sm text-[var(--color-text-tertiary)]">{t('settings.computerUse.runtimeNoData')}</div>
+                  )}
+                </RuntimeCard>
+
+                <RuntimeCard
+                  icon="screenshot_monitor"
+                  title={t('settings.computerUse.runtimeScreenshotTitle')}
+                  description={t('settings.computerUse.runtimeScreenshotDescription')}
+                  status={getRuntimeStatus('screenshot')}
+                  loading={runtimeDiagnostics.screenshot.loading}
+                  error={runtimeDiagnostics.screenshot.error}
+                  lastUpdated={
+                    formatRuntimeTimestamp(runtimeDiagnostics.screenshot.refreshedAt)
+                      ? `${t('settings.computerUse.runtimeLastUpdated')} ${formatRuntimeTimestamp(runtimeDiagnostics.screenshot.refreshedAt)}`
+                      : null
+                  }
+                  actionLabel={t('settings.computerUse.runtimeCapture')}
+                  onAction={() => void captureRuntimeScreenshot()}
+                >
+                  {screenshot ? (
+                    <div className="space-y-3">
+                      <div className="overflow-hidden rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)]">
+                        <img
+                          src={`data:image/jpeg;base64,${screenshot.base64}`}
+                          alt="Computer Use runtime screenshot"
+                          className="block max-h-[320px] w-full object-cover object-top"
+                        />
+                      </div>
+                      <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2.5 text-xs text-[var(--color-text-secondary)]">
+                        {screenshot.width} × {screenshot.height} · Display #{screenshot.displayId} · {t('settings.computerUse.runtimeOrigin')} ({screenshot.originX}, {screenshot.originY})
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-sm text-[var(--color-text-tertiary)]">{t('settings.computerUse.runtimeNoData')}</div>
+                  )}
+                </RuntimeCard>
+              </div>
+
+              <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface-container-low)] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h4 className="text-sm font-semibold text-[var(--color-text-primary)]">
+                      {t('settings.computerUse.runtimeAdvanced')}
+                    </h4>
+                    <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
+                      {t('settings.computerUse.runtimeAdvancedHint')}
+                    </p>
+                  </div>
+                  <Button variant="secondary" size="sm" onClick={() => setShowAdvancedRuntime((value) => !value)}>
+                    {showAdvancedRuntime
+                      ? t('settings.computerUse.runtimeHideAdvanced')
+                      : t('settings.computerUse.runtimeShowAdvanced')}
+                  </Button>
+                </div>
+
+                {showAdvancedRuntime && (
+                  <div className="mt-4">
+                    <RuntimeCard
+                      icon="view_list"
+                      title={t('settings.computerUse.runtimeRunningAppsTitle')}
+                      description={t('settings.computerUse.runtimeRunningAppsDescription')}
+                      status={getRuntimeStatus('runningApps')}
+                      loading={runtimeDiagnostics.runningApps.loading}
+                      error={runtimeDiagnostics.runningApps.error}
+                      lastUpdated={
+                        formatRuntimeTimestamp(runtimeDiagnostics.runningApps.refreshedAt)
+                          ? `${t('settings.computerUse.runtimeLastUpdated')} ${formatRuntimeTimestamp(runtimeDiagnostics.runningApps.refreshedAt)}`
+                          : null
+                      }
+                      actionLabel={t('settings.computerUse.runtimeInspect')}
+                      onAction={() => void inspectRunningApps()}
+                    >
+                      {runningApps && runningApps.length > 0 ? (
+                        <div className="space-y-3">
+                          <div className="text-sm font-medium text-[var(--color-text-primary)]">
+                            {t('settings.computerUse.runtimeAppCount', { count: runningApps.length })}
+                          </div>
+                          <div className="max-h-[240px] overflow-y-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]">
+                            {runningApps.slice(0, 24).map((app) => (
+                              <div
+                                key={`${app.bundleId}-${app.displayName}`}
+                                className="border-b border-[var(--color-border)] px-3 py-2.5 text-sm last:border-b-0"
+                              >
+                                <div className="font-medium text-[var(--color-text-primary)]">{app.displayName}</div>
+                                <div className="mt-0.5 text-[11px] text-[var(--color-text-tertiary)]">{app.bundleId}</div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="text-sm text-[var(--color-text-tertiary)]">{t('settings.computerUse.runtimeNoData')}</div>
+                      )}
+                    </RuntimeCard>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {envReady && (
             <div className="space-y-4 pt-4 border-t border-[var(--color-border)]">
               <div>

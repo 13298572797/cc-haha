@@ -67,9 +67,9 @@ export function NewTaskModal({ open, onClose, editTask }: Props) {
     if (open) fetchAdapterConfig()
   }, [open])
 
-  const isFeishuConfigured = !!(adapterConfig.feishu?.appId && adapterConfig.feishu?.appSecret
+  const isFeishuConfigured = adapterConfig.capabilities?.scheduledNotifications.feishu ?? !!(adapterConfig.feishu?.appId && adapterConfig.feishu?.appSecret
     && ((adapterConfig.feishu?.pairedUsers?.length ?? 0) > 0 || (adapterConfig.feishu?.allowedUsers?.length ?? 0) > 0))
-  const isTelegramConfigured = !!(adapterConfig.telegram?.botToken
+  const isTelegramConfigured = adapterConfig.capabilities?.scheduledNotifications.telegram ?? !!(adapterConfig.telegram?.botToken
     && ((adapterConfig.telegram?.pairedUsers?.length ?? 0) > 0 || (adapterConfig.telegram?.allowedUsers?.length ?? 0) > 0))
 
   const isEdit = !!editTask
@@ -91,7 +91,7 @@ export function NewTaskModal({ open, onClose, editTask }: Props) {
   const [frequency, setFrequency] = useState<FrequencyKey>(parsed?.frequency || 'daily')
   const [time, setTime] = useState(parsed?.time || '09:00')
   const [model, setModel] = useState(editTask?.model || '')
-  const [permissionMode, setPermissionMode] = useState<PermissionMode>((editTask?.permissionMode as PermissionMode) || 'default')
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>((editTask?.permissionMode as PermissionMode) || 'allow')
   const [folderPath, setFolderPath] = useState(editTask?.folderPath || defaultWorkDir)
   const [useWorktree, setUseWorktree] = useState(editTask?.useWorktree || false)
   const [notifyEnabled, setNotifyEnabled] = useState(editTask?.notification?.enabled || false)
@@ -166,10 +166,11 @@ export function NewTaskModal({ open, onClose, editTask }: Props) {
       }
     >
       {/* Info banner */}
-      <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-[var(--radius-md)] bg-[var(--color-surface-container)] mb-5">
+      <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-[var(--radius-md)] bg-[var(--color-surface-container)] mb-5">
         <span className="material-symbols-outlined text-[18px] text-[var(--color-text-secondary)]">info</span>
-        <span className="text-xs text-[var(--color-text-secondary)]">
-          {t('newTask.localWarning')}
+        <span className="flex flex-col gap-1 text-xs text-[var(--color-text-secondary)]">
+          <span>{t('newTask.localWarning')}</span>
+          {permissionMode === 'allow' && <span>{t('newTask.permissionWarning')}</span>}
         </span>
       </div>
 

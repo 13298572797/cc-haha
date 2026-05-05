@@ -97,15 +97,19 @@ class WebSocketManager {
     }
   }
 
-  send(sessionId: string, message: ClientMessage) {
+  send(sessionId: string, message: ClientMessage): boolean {
     const conn = this.connections.get(sessionId)
-    if (!conn) return
+    if (!conn) return false
 
     if (conn.ws.readyState === WebSocket.OPEN) {
       conn.ws.send(JSON.stringify(message))
+      return true
     } else if (conn.ws.readyState === WebSocket.CONNECTING) {
       conn.pendingMessages.push(message)
+      return true
     }
+
+    return false
   }
 
   onMessage(sessionId: string, handler: MessageHandler): () => void {

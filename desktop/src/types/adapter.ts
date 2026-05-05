@@ -13,6 +13,16 @@ export type PairingState = {
 export type AdapterFileConfig = {
   serverUrl?: string
   defaultProjectDir?: string
+  configPath?: string
+  capabilities?: {
+    configPersistence: true
+    scheduledNotifications: {
+      telegram: boolean
+      feishu: boolean
+    }
+    remoteImSidecar: boolean
+    reason?: string
+  }
   pairing?: PairingState
   telegram?: {
     botToken?: string

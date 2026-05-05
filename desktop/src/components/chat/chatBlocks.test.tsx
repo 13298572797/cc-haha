@@ -4,10 +4,12 @@ import { ThinkingBlock } from './ThinkingBlock'
 import { ToolCallBlock } from './ToolCallBlock'
 import { PermissionDialog } from './PermissionDialog'
 import { useChatStore } from '../../stores/chatStore'
+import { useSettingsStore } from '../../stores/settingsStore'
 import { useTabStore } from '../../stores/tabStore'
 
 describe('chat blocks', () => {
   beforeEach(() => {
+    useSettingsStore.setState({ locale: 'en' })
     useTabStore.setState({ activeTabId: 'active-tab', tabs: [{ sessionId: 'active-tab', title: 'Test', type: 'session' as const, status: 'idle' }] })
     useChatStore.setState({ sessions: {} })
   })
@@ -40,8 +42,8 @@ describe('chat blocks', () => {
 
     fireEvent.click(screen.getByRole('button'))
 
-    expect(container.textContent).not.toContain('Tool Input')
-    expect(container.textContent).not.toContain('const answer = 42')
+    expect(container.textContent).toContain('Tool Input')
+    expect(container.textContent).toContain('const answer = 42')
   })
 
   it('does not surface bash stdout in the transcript preview', () => {
@@ -53,13 +55,36 @@ describe('chat blocks', () => {
       />,
     )
 
-    expect(container.textContent).toContain('Bash')
+    expect(container.textContent).toContain('Running List files')
     expect(container.textContent).not.toContain('file-a')
 
     fireEvent.click(screen.getByRole('button'))
 
     expect(container.textContent).toContain('ls -la')
-    expect(container.textContent).not.toContain('file-a')
+    expect(container.textContent).toContain('file-a')
+  })
+
+  it('expands MultiEdit tool calls into readable diffs', () => {
+    const { container } = render(
+      <ToolCallBlock
+        toolName="MultiEdit"
+        input={{
+          file_path: '/tmp/example.ts',
+          edits: [
+            { old_string: 'const count = 1', new_string: 'const count = 2' },
+            { old_string: 'console.log(count)', new_string: 'console.info(count)' },
+          ],
+        }}
+      />,
+    )
+
+    expect(container.textContent).toContain('Edited example.ts')
+    expect(container.textContent).not.toContain('console.info')
+
+    fireEvent.click(screen.getByRole('button'))
+
+    expect(container.textContent).toContain('/tmp/example.ts')
+    expect(container.querySelectorAll('[class*="rounded-[var(--radius-lg)]"]').length).toBeGreaterThan(0)
   })
 
   it('shows a diff preview for edit permission requests', () => {

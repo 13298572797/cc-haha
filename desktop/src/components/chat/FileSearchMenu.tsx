@@ -27,17 +27,18 @@ export const FileSearchMenu = forwardRef<FileSearchMenuHandle, Props>(({ cwd, fi
   const listRef = useRef<HTMLDivElement>(null)
   const currentPathRef = useRef(cwd)
 
-  // Parse filter: if it contains '/', navigate to that subdir and search the rest
+  // Parse filter: if it contains a path separator, navigate to that subdir and search the rest.
   // Uses currentPathRef as base so nested paths navigate from current depth
   const parseFilter = (rawFilter: string): { navigateTo: string; searchQuery: string } => {
     const base = currentPathRef.current
-    if (!rawFilter || !rawFilter.includes('/')) {
+    if (!rawFilter || !/[\\/]/.test(rawFilter)) {
       return { navigateTo: base, searchQuery: rawFilter }
     }
-    const lastSlash = rawFilter.lastIndexOf('/')
+    const lastSlash = Math.max(rawFilter.lastIndexOf('/'), rawFilter.lastIndexOf('\\'))
     const dirPart = rawFilter.slice(0, lastSlash + 1)
     const searchPart = rawFilter.slice(lastSlash + 1)
-    const navigateTo = dirPart === '' ? base : `${base}/${dirPart}`
+    const normalizedDir = dirPart.replace(/\\/g, '/').replace(/^\/+/, '')
+    const navigateTo = normalizedDir === '' ? base : `${base.replace(/[\\/]+$/, '')}/${normalizedDir}`
     return { navigateTo, searchQuery: searchPart }
   }
 
@@ -104,8 +105,8 @@ export const FileSearchMenu = forwardRef<FileSearchMenuHandle, Props>(({ cwd, fi
   // Build breadcrumb segments from current path relative to cwd
   const breadcrumbs: string[] = []
   if (currentPath !== cwd && currentPath.startsWith(cwd)) {
-    const rel = currentPath.slice(cwd.length).replace(/^\//, '')
-    if (rel) breadcrumbs.push(...rel.split('/'))
+    const rel = currentPath.slice(cwd.length).replace(/^[\\/]+/, '')
+    if (rel) breadcrumbs.push(...rel.split(/[\\/]+/))
   }
 
   const dirs = entries.filter((e) => e.isDirectory)
@@ -120,7 +121,7 @@ export const FileSearchMenu = forwardRef<FileSearchMenuHandle, Props>(({ cwd, fi
       {/* Header with path */}
       <div className="flex items-center gap-1.5 border-b border-[var(--color-border)] px-3 py-2 text-[11px]">
         <span className="material-symbols-outlined text-[14px] text-[var(--color-text-tertiary)]">folder_open</span>
-        <span className="text-[var(--color-text-tertiary)] font-mono">{cwd.split('/').pop() || cwd}</span>
+        <span className="text-[var(--color-text-tertiary)] font-mono">{cwd.split(/[\\/]/).pop() || cwd}</span>
         {breadcrumbs.map((seg, i) => (
           <span key={i} className="flex items-center gap-1">
             <span className="text-[var(--color-text-tertiary)]">/</span>

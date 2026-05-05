@@ -36,7 +36,7 @@ describe('composerUtils', () => {
     ).toEqual(
       expect.arrayContaining([
         { name: 'help', description: 'Show available commands' },
-        { name: 'clear', description: 'Clear conversation history' },
+        { name: 'clear', description: 'Start a fresh local session' },
       ]),
     )
   })

@@ -1,6 +1,8 @@
 import { useRef, useEffect, useMemo, memo } from 'react'
 import { useChatStore } from '../../stores/chatStore'
 import { useTabStore } from '../../stores/tabStore'
+import { useUIStore } from '../../stores/uiStore'
+import { useSessionStore } from '../../stores/sessionStore'
 import { useTranslation } from '../../i18n'
 import type { TranslationKey } from '../../i18n/locales/en'
 import { UserMessage } from './UserMessage'
@@ -66,6 +68,8 @@ export function buildRenderItems(messages: UIMessage[], toolUseIds: Set<string>)
 export function MessageList() {
   const activeTabId = useTabStore((s) => s.activeTabId)
   const sessionState = useChatStore((s) => activeTabId ? s.sessions[activeTabId] : undefined)
+  const workDir = useSessionStore((s) => activeTabId ? s.sessions.find((session) => session.id === activeTabId)?.workDir : null)
+  const transcriptView = useUIStore((s) => s.transcriptView)
   const messages = sessionState?.messages ?? []
   const chatState = sessionState?.chatState ?? 'idle'
   const streamingText = sessionState?.streamingText ?? ''
@@ -104,8 +108,8 @@ export function MessageList() {
   }, [messages])
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 py-4">
-      <div className="mx-auto max-w-[860px]">
+    <div className="flex-1 overflow-y-auto py-4">
+      <div className="cc-fluid-column cc-fluid-column--chat mx-auto">
         {renderItems.map((item) => {
           if (item.kind === 'tool_group') {
             return (
@@ -130,6 +134,8 @@ export function MessageList() {
               message={msg}
               activeThinkingId={activeThinkingId}
               agentTaskNotifications={agentTaskNotifications}
+              transcriptView={transcriptView}
+              workDir={workDir}
               toolResult={
                 msg.type === 'tool_use'
                   ? (() => {
@@ -143,7 +149,7 @@ export function MessageList() {
         })}
 
         {streamingText && (
-          <AssistantMessage content={streamingText} isStreaming={chatState === 'streaming'} />
+          <AssistantMessage content={streamingText} isStreaming={chatState === 'streaming'} workDir={workDir} />
         )}
 
         {/* Show StreamingIndicator when:
@@ -164,12 +170,16 @@ export const MessageBlock = memo(function MessageBlock({
   message,
   activeThinkingId,
   agentTaskNotifications,
+  transcriptView,
   toolResult,
+  workDir,
 }: {
   message: UIMessage
   activeThinkingId: string | null
   agentTaskNotifications: Record<string, AgentTaskNotification>
+  transcriptView: 'normal' | 'thinking' | 'verbose' | 'summary'
   toolResult?: { content: unknown; isError: boolean } | null
+  workDir?: string | null
 }) {
   const t = useTranslation()
 
@@ -177,9 +187,16 @@ export const MessageBlock = memo(function MessageBlock({
     case 'user_text':
       return <UserMessage content={message.content} attachments={message.attachments} />
     case 'assistant_text':
-      return <AssistantMessage content={message.content} />
+      return <AssistantMessage content={message.content} workDir={workDir} />
     case 'thinking':
-      return <ThinkingBlock content={message.content} isActive={message.id === activeThinkingId} />
+      if (transcriptView === 'normal' || transcriptView === 'summary') return null
+      return (
+        <ThinkingBlock
+          content={message.content}
+          isActive={message.id === activeThinkingId}
+          defaultExpanded={transcriptView === 'verbose'}
+        />
+      )
     case 'tool_use':
       if (message.toolName === 'AskUserQuestion') {
         return (
@@ -202,6 +219,7 @@ export const MessageBlock = memo(function MessageBlock({
         />
       )
     case 'tool_result':
+      if (transcriptView === 'summary') return null
       return (
         <ToolResultBlock
           content={message.content}

@@ -11,6 +11,11 @@ import {
    Icon helpers for the permission modes (matching HTML prototype exactly)
    ──────────────────────────────────────────────────────────────────── */
 const permissionIcons: Record<string, { icon: string; color: string; selectedColor?: string }> = {
+  'read-only': { icon: 'visibility', color: 'text-tertiary' },
+  'workspace-write': { icon: 'edit_note', color: 'text-outline' },
+  'danger-full-access': { icon: 'gavel', color: 'text-error' },
+  prompt: { icon: 'verified_user', color: 'text-outline' },
+  allow: { icon: 'lock_open', color: 'text-error' },
   ask:    { icon: 'verified_user', color: 'text-outline' },
   auto:   { icon: 'bolt',          color: 'text-outline' },
   plan:   { icon: 'architecture',  color: 'text-tertiary' },
@@ -28,7 +33,7 @@ const modelIcons: Record<string, string> = {
    two open dropdown panels + composer + footer)
    ════════════════════════════════════════════════════════════════════ */
 export default function SessionControls() {
-  const [selectedPermission, setSelectedPermission] = useState('ask')
+  const [selectedPermission, setSelectedPermission] = useState('prompt')
   const [selectedModel, setSelectedModel] = useState('sonnet')
   const [selectedEffort, setSelectedEffort] = useState('Medium')
   const [showPermissions, setShowPermissions] = useState(true)
@@ -235,8 +240,8 @@ export default function SessionControls() {
                     color: 'text-outline',
                   }
                   const isSelected = selectedPermission === mode.id
-                  const isPlan = mode.id === 'plan'
-                  const isBypass = mode.id === 'bypass'
+                  const isPlan = mode.id === 'read-only' || mode.id === 'plan'
+                  const isBypass = mode.id === 'danger-full-access' || mode.id === 'allow' || mode.id === 'bypass'
 
                   let hoverClass = 'hover:bg-surface-container-high'
                   if (isPlan) hoverClass = 'hover:bg-tertiary-container/10'

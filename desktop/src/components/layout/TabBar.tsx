@@ -1,57 +1,34 @@
-import { useRef, useState, useEffect, useCallback } from 'react'
-import { useTabStore, type Tab } from '../../stores/tabStore'
+import { useEffect, useRef, useCallback, useState } from 'react'
+import { SETTINGS_TAB_ID, useTabStore } from '../../stores/tabStore'
+import { useUIStore } from '../../stores/uiStore'
+import { WindowControls } from './WindowControls'
+import { useSessionStore } from '../../stores/sessionStore'
 import { useChatStore } from '../../stores/chatStore'
 import { useTranslation } from '../../i18n'
-import { WindowControls, showWindowControls } from './WindowControls'
+import { useSettingsStore } from '../../stores/settingsStore'
 
-const TAB_WIDTH = 180
 const isTauri = typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window)
 
 export function TabBar() {
   const tabs = useTabStore((s) => s.tabs)
   const activeTabId = useTabStore((s) => s.activeTabId)
   const setActiveTab = useTabStore((s) => s.setActiveTab)
-  const closeTab = useTabStore((s) => s.closeTab)
-  const disconnectSession = useChatStore((s) => s.disconnectSession)
-
-  const moveTab = useTabStore((s) => s.moveTab)
+  const openTab = useTabStore((s) => s.openTab)
+  const sidebarOpen = useUIStore((s) => s.sidebarOpen)
+  const toggleSidebar = useUIStore((s) => s.toggleSidebar)
+  const setSidebarOpen = useUIStore((s) => s.setSidebarOpen)
+  const setPendingSettingsTab = useUIStore((s) => s.setPendingSettingsTab)
+  const addToast = useUIStore((s) => s.addToast)
+  const createSession = useSessionStore((s) => s.createSession)
+  const connectToSession = useChatStore((s) => s.connectToSession)
   const startDraggingRef = useRef<(() => Promise<void>) | null>(null)
-
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const [canScrollLeft, setCanScrollLeft] = useState(false)
-  const [canScrollRight, setCanScrollRight] = useState(false)
-  const [contextMenu, setContextMenu] = useState<{ sessionId: string; x: number; y: number } | null>(null)
-  const [closingTabId, setClosingTabId] = useState<string | null>(null)
-  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null)
-  const dragIndexRef = useRef<number | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const [appMenuOpen, setAppMenuOpen] = useState(false)
   const t = useTranslation()
+  const locale = useSettingsStore((s) => s.locale)
+  const uiText = useCallback((zh: string, en: string) => (locale === 'zh' ? zh : en), [locale])
 
-  const updateScrollState = useCallback(() => {
-    const el = scrollRef.current
-    if (!el) return
-    setCanScrollLeft(el.scrollLeft > 0)
-    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 1)
-  }, [])
-
-  useEffect(() => {
-    updateScrollState()
-    const el = scrollRef.current
-    if (!el) return
-    el.addEventListener('scroll', updateScrollState)
-    const ro = new ResizeObserver(updateScrollState)
-    ro.observe(el)
-    return () => {
-      el.removeEventListener('scroll', updateScrollState)
-      ro.disconnect()
-    }
-  }, [updateScrollState, tabs.length])
-
-  useEffect(() => {
-    if (!contextMenu) return
-    const close = () => setContextMenu(null)
-    document.addEventListener('click', close)
-    return () => document.removeEventListener('click', close)
-  }, [contextMenu])
+  const activeIndex = tabs.findIndex((tab) => tab.sessionId === activeTabId)
 
   useEffect(() => {
     if (!isTauri) return
@@ -63,277 +40,243 @@ export function TabBar() {
       .catch(() => {})
   }, [])
 
-  const scroll = (direction: 'left' | 'right') => {
-    const el = scrollRef.current
-    if (!el) return
-    el.scrollBy({ left: direction === 'left' ? -TAB_WIDTH : TAB_WIDTH, behavior: 'smooth' })
-  }
+  useEffect(() => {
+    if (!appMenuOpen) return
 
-  const handleClose = (sessionId: string) => {
-    // Special tabs can always be closed directly
-    const tab = tabs.find((t) => t.sessionId === sessionId)
-    if (tab && tab.type !== 'session') {
-      closeTab(sessionId)
+    const handleClickOutside = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setAppMenuOpen(false)
+      }
+    }
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setAppMenuOpen(false)
+      }
+    }
+
+    document.addEventListener('mousedown', handleClickOutside)
+    document.addEventListener('keydown', handleEscape)
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside)
+      document.removeEventListener('keydown', handleEscape)
+    }
+  }, [appMenuOpen])
+
+  const handleTabBarDrag = useCallback((event: React.MouseEvent) => {
+    if (event.button !== 0) return
+    if ((event.target as HTMLElement).closest('button, input, textarea, select, a, [role="button"], [data-no-window-drag]')) {
       return
     }
-
-    const sessionState = useChatStore.getState().sessions[sessionId]
-    const isRunning = sessionState && sessionState.chatState !== 'idle'
-
-    if (isRunning) {
-      setClosingTabId(sessionId)
-      return
-    }
-
-    disconnectSession(sessionId)
-    closeTab(sessionId)
-  }
-
-  const handleContextMenu = (e: React.MouseEvent, sessionId: string) => {
-    e.preventDefault()
-    setContextMenu({ sessionId, x: e.clientX, y: e.clientY })
-  }
-
-  const handleCloseOthers = (sessionId: string) => {
-    setContextMenu(null)
-    const otherIds = tabs.filter((t) => t.sessionId !== sessionId).map((t) => t.sessionId)
-    for (const id of otherIds) {
-      disconnectSession(id)
-      closeTab(id)
-    }
-  }
-
-  const handleCloseLeft = (sessionId: string) => {
-    setContextMenu(null)
-    const idx = tabs.findIndex((t) => t.sessionId === sessionId)
-    const leftIds = tabs.slice(0, idx).map((t) => t.sessionId)
-    for (const id of leftIds) {
-      disconnectSession(id)
-      closeTab(id)
-    }
-  }
-
-  const handleCloseRight = (sessionId: string) => {
-    setContextMenu(null)
-    const idx = tabs.findIndex((t) => t.sessionId === sessionId)
-    const rightIds = tabs.slice(idx + 1).map((t) => t.sessionId)
-    for (const id of rightIds) {
-      disconnectSession(id)
-      closeTab(id)
-    }
-  }
-
-  const handleCloseAll = () => {
-    setContextMenu(null)
-    const allIds = tabs.map((t) => t.sessionId)
-    for (const id of allIds) {
-      disconnectSession(id)
-      closeTab(id)
-    }
-  }
-
-  const handleDragStart = (index: number) => {
-    dragIndexRef.current = index
-  }
-
-  const handleDragOver = (e: React.DragEvent, index: number) => {
-    e.preventDefault()
-    if (dragIndexRef.current === null || dragIndexRef.current === index) {
-      setDragOverIndex(null)
-      return
-    }
-    setDragOverIndex(index)
-  }
-
-  const handleDrop = (index: number) => {
-    if (dragIndexRef.current !== null && dragIndexRef.current !== index) {
-      moveTab(dragIndexRef.current, index)
-    }
-    dragIndexRef.current = null
-    setDragOverIndex(null)
-  }
-
-  const handleDragEnd = () => {
-    dragIndexRef.current = null
-    setDragOverIndex(null)
-  }
-
-  const handleTabBarDrag = useCallback((e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest('button, input, textarea, select, a, [role="button"], [draggable="true"]')) {
-      return
-    }
+    event.preventDefault()
     startDraggingRef.current?.()
   }, [])
 
-  if (tabs.length === 0 && !showWindowControls) return null
+  const goRelative = (offset: number) => {
+    if (activeIndex < 0) return
+    const nextTab = tabs[activeIndex + offset]
+    if (!nextTab) return
+    setActiveTab(nextTab.sessionId)
+  }
+
+  const revealSearch = () => {
+    const delay = sidebarOpen ? 0 : 140
+    if (!sidebarOpen) {
+      setSidebarOpen(true)
+    }
+    window.setTimeout(() => {
+      window.dispatchEvent(new CustomEvent('sidebar-search-request'))
+      const input = document.getElementById('sidebar-search') as HTMLInputElement | null
+      input?.focus()
+      input?.select()
+    }, delay)
+  }
+
+  const runWindowAction = useCallback(async (action: 'minimize' | 'toggleMaximize') => {
+    if (!isTauri) return
+
+    const { getCurrentWindow } = await import(/* @vite-ignore */ '@tauri-apps/api/window')
+    const win = getCurrentWindow()
+
+    if (action === 'minimize') {
+      await win.minimize()
+      return
+    }
+
+    await win.toggleMaximize()
+  }, [])
+
+  const openSettings = useCallback((tab: 'general' | 'about') => {
+    setPendingSettingsTab(tab)
+    openTab(SETTINGS_TAB_ID, t('sidebar.settings'), 'settings')
+  }, [openTab, setPendingSettingsTab, t])
+
+  const handleCreateSession = useCallback(async () => {
+    try {
+      const sessionId = await createSession(undefined)
+      openTab(sessionId, t('sidebar.newSession'))
+      connectToSession(sessionId)
+    } catch (error) {
+      addToast({
+        type: 'error',
+        message: error instanceof Error ? error.message : '创建会话失败',
+      })
+    }
+  }, [addToast, connectToSession, createSession, openTab, t])
+
+  const handleCopySelection = useCallback(async () => {
+    const text = window.getSelection?.()?.toString().trim()
+    if (!text) return
+    await navigator.clipboard.writeText(text)
+  }, [])
+
+  const menuSections: MenuSection[] = [
+    {
+      title: uiText('文件', 'File'),
+      items: [
+        { label: t('sidebar.newSession'), action: () => void handleCreateSession() },
+        { label: t('sidebar.settings'), action: () => openSettings('general') },
+      ],
+    },
+    {
+      title: uiText('编辑', 'Edit'),
+      items: [
+        { label: uiText('复制', 'Copy'), action: () => void handleCopySelection() },
+        { label: uiText('搜索', 'Search'), action: revealSearch },
+      ],
+    },
+    {
+      title: uiText('视图', 'View'),
+      items: [
+        { label: sidebarOpen ? uiText('隐藏侧边栏', 'Hide sidebar') : uiText('显示侧边栏', 'Show sidebar'), action: toggleSidebar },
+      ],
+    },
+    {
+      title: uiText('窗口', 'Window'),
+      items: [
+        { label: uiText('最小化', 'Minimize'), action: () => void runWindowAction('minimize') },
+        { label: uiText('最大化 / 还原', 'Maximize / Restore'), action: () => void runWindowAction('toggleMaximize') },
+      ],
+    },
+    {
+      title: uiText('帮助', 'Help'),
+      items: [
+        { label: uiText('关于', 'About'), action: () => openSettings('about') },
+      ],
+    },
+  ]
 
   return (
     <div
-      className="flex items-stretch bg-[var(--color-surface-container)] min-h-[37px] select-none border-b border-[var(--color-border)]"
+      data-tauri-drag-region
+      className="flex h-[36px] select-none items-center justify-between border-b border-[rgba(112,94,79,0.04)] bg-[#FCFBF8] px-[16px]"
       onMouseDown={handleTabBarDrag}
     >
-
-      {canScrollLeft && (
-        <button onClick={() => scroll('left')} className="flex-shrink-0 w-7 h-[37px] flex items-center justify-center text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]">
-          <span className="material-symbols-outlined text-[16px]">chevron_left</span>
-        </button>
-      )}
-
-      <div ref={scrollRef} className="flex-1 flex items-stretch overflow-x-hidden" onDragOver={(e) => e.preventDefault()}>
-        {tabs.map((tab, index) => (
-          <TabItem
-            key={tab.sessionId}
-            tab={tab}
-            isActive={tab.sessionId === activeTabId}
-            isDragOver={dragOverIndex === index}
-            onClick={() => setActiveTab(tab.sessionId)}
-            onClose={() => handleClose(tab.sessionId)}
-            onContextMenu={(e) => handleContextMenu(e, tab.sessionId)}
-            onDragStart={() => handleDragStart(index)}
-            onDragOver={(e) => handleDragOver(e, index)}
-            onDrop={() => handleDrop(index)}
-            onDragEnd={handleDragEnd}
+      <div className="flex items-center gap-1.5">
+        <div ref={menuRef} data-no-window-drag className="relative">
+          <ToolbarButton
+            icon="menu"
+            label={uiText('打开应用菜单', 'Open app menu')}
+            onClick={() => setAppMenuOpen((value) => !value)}
           />
-        ))}
+
+          {appMenuOpen && (
+            <div className="absolute left-0 top-full z-50 mt-1.5 w-[248px] overflow-hidden rounded-[14px] border border-[rgba(112,94,79,0.1)] bg-[rgba(255,255,255,0.98)] shadow-[0_14px_36px_rgba(45,33,24,0.12)] backdrop-blur-xl">
+              {menuSections.map((section, index) => (
+                <div
+                  key={section.title}
+                  className={`${index > 0 ? 'border-t border-[rgba(112,94,79,0.08)]' : ''} px-2 py-2`}
+                >
+                  <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#9A8E82]">
+                    {section.title}
+                  </div>
+                  <div className="flex flex-col">
+                    {section.items.map((item) => (
+                      <button
+                        key={`${section.title}-${item.label}`}
+                        type="button"
+                        onClick={() => {
+                          setAppMenuOpen(false)
+                          item.action()
+                        }}
+                        className="rounded-[10px] px-2 py-1.5 text-left text-[12px] text-[#433A32] transition-colors hover:bg-[rgba(244,239,231,0.9)]"
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <ToolbarButton
+          icon={sidebarOpen ? 'left_panel_close' : 'left_panel_open'}
+          label={sidebarOpen ? uiText('收起侧边栏', 'Collapse sidebar') : uiText('展开侧边栏', 'Expand sidebar')}
+          onClick={toggleSidebar}
+        />
+        <ToolbarButton
+          icon="search"
+          label={uiText('搜索会话', 'Search sessions')}
+          onClick={revealSearch}
+        />
+        <ToolbarButton
+          icon="arrow_back"
+          label={uiText('上一个标签', 'Previous tab')}
+          onClick={() => goRelative(-1)}
+          disabled={activeIndex <= 0}
+        />
+        <ToolbarButton
+          icon="arrow_forward"
+          label={uiText('下一个标签', 'Next tab')}
+          onClick={() => goRelative(1)}
+          disabled={activeIndex < 0 || activeIndex >= tabs.length - 1}
+        />
       </div>
 
-      {canScrollRight && (
-        <button onClick={() => scroll('right')} className="flex-shrink-0 w-7 h-[37px] flex items-center justify-center text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]">
-          <span className="material-symbols-outlined text-[16px]">chevron_right</span>
-        </button>
-      )}
+      <div data-tauri-drag-region className="h-full flex-1" />
 
-      {/* Windows: drag spacer fills remaining area + custom window controls */}
-      {showWindowControls && <div className="flex-1" />}
-      <WindowControls />
-
-      {contextMenu && (
-        <div
-          className="fixed z-50 bg-[var(--color-surface)] border border-[var(--color-border)] rounded-[var(--radius-md)] py-1 min-w-[160px]"
-          style={{ left: contextMenu.x, top: contextMenu.y, boxShadow: 'var(--shadow-dropdown)' }}
-        >
-          <button
-            onClick={() => { handleClose(contextMenu.sessionId); setContextMenu(null) }}
-            className="w-full px-3 py-1.5 text-xs text-left text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]"
-          >
-            {t('tabs.close')}
-          </button>
-          <button
-            onClick={() => handleCloseOthers(contextMenu.sessionId)}
-            className="w-full px-3 py-1.5 text-xs text-left text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]"
-          >
-            {t('tabs.closeOthers')}
-          </button>
-          <button
-            onClick={() => handleCloseLeft(contextMenu.sessionId)}
-            className="w-full px-3 py-1.5 text-xs text-left text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]"
-          >
-            {t('tabs.closeLeft')}
-          </button>
-          <button
-            onClick={() => handleCloseRight(contextMenu.sessionId)}
-            className="w-full px-3 py-1.5 text-xs text-left text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]"
-          >
-            {t('tabs.closeRight')}
-          </button>
-          <div className="my-1 border-t border-[var(--color-border)]" />
-          <button
-            onClick={handleCloseAll}
-            className="w-full px-3 py-1.5 text-xs text-left text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)]"
-          >
-            {t('tabs.closeAll')}
-          </button>
-        </div>
-      )}
-
-      {closingTabId && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/30">
-          <div className="bg-[var(--color-surface)] rounded-xl border border-[var(--color-border)] p-6 max-w-sm w-full mx-4" style={{ boxShadow: 'var(--shadow-dropdown)' }}>
-            <h3 className="text-sm font-semibold text-[var(--color-text-primary)] mb-2">{t('tabs.closeConfirmTitle')}</h3>
-            <p className="text-xs text-[var(--color-text-secondary)] mb-4">{t('tabs.closeConfirmMessage')}</p>
-            <div className="flex justify-end gap-2">
-              <button onClick={() => setClosingTabId(null)} className="px-3 py-1.5 text-xs rounded-lg border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)]">
-                {t('common.cancel')}
-              </button>
-              <button
-                onClick={() => { closeTab(closingTabId); setClosingTabId(null) }}
-                className="px-3 py-1.5 text-xs rounded-lg border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)]"
-              >
-                {t('tabs.closeConfirmKeep')}
-              </button>
-              <button
-                onClick={() => {
-                  useChatStore.getState().stopGeneration(closingTabId)
-                  disconnectSession(closingTabId)
-                  closeTab(closingTabId)
-                  setClosingTabId(null)
-                }}
-                className="px-3 py-1.5 text-xs rounded-lg bg-[var(--color-brand)] text-white hover:opacity-90"
-              >
-                {t('tabs.closeConfirmStop')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <div data-no-window-drag className="h-full pr-0">
+        <WindowControls />
+      </div>
     </div>
   )
 }
 
-function TabItem({ tab, isActive, isDragOver, onClick, onClose, onContextMenu, onDragStart, onDragOver, onDrop, onDragEnd }: {
-  tab: Tab
-  isActive: boolean
-  isDragOver: boolean
+type MenuSection = {
+  title: string
+  items: Array<{
+    label: string
+    action: () => void
+  }>
+}
+
+function ToolbarButton({
+  icon,
+  label,
+  onClick,
+  disabled = false,
+}: {
+  icon: string
+  label: string
   onClick: () => void
-  onClose: () => void
-  onContextMenu: (e: React.MouseEvent) => void
-  onDragStart: () => void
-  onDragOver: (e: React.DragEvent) => void
-  onDrop: () => void
-  onDragEnd: () => void
+  disabled?: boolean
 }) {
   return (
-    <div
-      draggable
+    <button
+      type="button"
+      aria-label={label}
+      disabled={disabled}
       onClick={onClick}
-      onContextMenu={onContextMenu}
-      onDragStart={onDragStart}
-      onDragOver={onDragOver}
-      onDrop={onDrop}
-      onDragEnd={onDragEnd}
-      className={`
-        flex-shrink-0 flex items-center gap-1.5 px-3 min-h-[37px] cursor-pointer group transition-colors relative
-        ${isActive
-          ? 'bg-[var(--color-surface)]'
-          : 'bg-transparent hover:bg-[var(--color-surface-hover)]'
-        }
-        ${isDragOver ? 'before:absolute before:left-0 before:top-[6px] before:bottom-[6px] before:w-[2px] before:bg-[var(--color-brand)] before:rounded-full' : ''}
-      `}
-      style={{ width: TAB_WIDTH, maxWidth: TAB_WIDTH }}
+      className="flex h-6 w-6 items-center justify-center rounded-[8px] text-[#7B7065] transition-colors hover:bg-[rgba(243,238,230,0.68)] hover:text-[#2E2822] disabled:cursor-not-allowed disabled:opacity-28 disabled:hover:bg-transparent disabled:hover:text-[#7B7065]"
     >
-      {tab.type === 'session' && tab.status === 'running' && (
-        <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-success)] animate-pulse flex-shrink-0" />
-      )}
-      {tab.type === 'session' && tab.status === 'error' && (
-        <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-error)] flex-shrink-0" />
-      )}
-      {tab.type === 'settings' && (
-        <span className="material-symbols-outlined text-[14px] flex-shrink-0 text-[var(--color-text-tertiary)]">settings</span>
-      )}
-      {tab.type === 'scheduled' && (
-        <span className="material-symbols-outlined text-[14px] flex-shrink-0 text-[var(--color-text-tertiary)]">schedule</span>
-      )}
-
-      <span className={`flex-1 truncate text-xs ${isActive ? 'text-[var(--color-text-primary)] font-medium' : 'text-[var(--color-text-secondary)]'}`}>
-        {tab.title || 'Untitled'}
-      </span>
-
-      <button
-        onClick={(e) => { e.stopPropagation(); onClose() }}
-        className="flex-shrink-0 w-4 h-4 flex items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-[var(--color-surface-hover)] transition-opacity text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)]"
+      <span
+        className="material-symbols-outlined text-[15px]"
+        style={{ fontVariationSettings: "'FILL' 0, 'wght' 250, 'GRAD' 0, 'opsz' 20" }}
       >
-        <span className="material-symbols-outlined text-[14px]">close</span>
-      </button>
-    </div>
+        {icon}
+      </span>
+    </button>
   )
 }

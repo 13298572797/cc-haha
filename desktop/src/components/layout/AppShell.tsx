@@ -14,9 +14,12 @@ import { useTranslation } from '../../i18n'
 
 export function AppShell() {
   const fetchSettings = useSettingsStore((s) => s.fetchAll)
+  const sidebarOpen = useUIStore((s) => s.sidebarOpen)
+  const activeTabType = useTabStore((s) => s.tabs.find((tab) => tab.sessionId === s.activeTabId)?.type)
   const [ready, setReady] = useState(false)
   const [startupError, setStartupError] = useState<string | null>(null)
   const t = useTranslation()
+  const showWorkspaceSidebar = sidebarOpen && activeTabType !== 'settings'
 
   useEffect(() => {
     let cancelled = false
@@ -94,12 +97,14 @@ export function AppShell() {
   }
 
   return (
-    <div className="h-screen flex overflow-hidden">
-      <Sidebar />
-      <main id="content-area" className="flex-1 flex flex-col overflow-hidden">
-        <TabBar />
-        <ContentRouter />
-      </main>
+    <div className="flex h-screen flex-col overflow-hidden bg-[#FCFBF8]">
+      <TabBar />
+      <div className="flex flex-1 overflow-hidden">
+        {showWorkspaceSidebar && <Sidebar />}
+        <main id="content-area" className="flex-1 flex flex-col overflow-hidden">
+          <ContentRouter />
+        </main>
+      </div>
       <ToastContainer />
       <UpdateChecker />
     </div>

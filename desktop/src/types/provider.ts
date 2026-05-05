@@ -55,6 +55,8 @@ export type ProviderTestStepResult = {
 }
 
 export type ProviderTestResult = {
+  /** Overall pass requires both direct connectivity and the claw-code runtime check. */
+  success?: boolean
   /** Step 1: Basic connectivity */
   connectivity: ProviderTestStepResult
   /** Step 2: Proxy pipeline (only for openai_* formats) */

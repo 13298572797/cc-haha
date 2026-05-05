@@ -20,7 +20,7 @@ function createMemberSessionState() {
   return {
     messages: [] as UIMessage[],
     chatState: 'idle' as const,
-    connectionState: 'connected' as const,
+    connectionState: 'disconnected' as const,
     streamingText: '',
     streamingToolInput: '',
     activeToolUseId: null,
@@ -104,7 +104,7 @@ function syncMemberSessionMessages(
         [sessionId]: {
           ...nextState,
           messages,
-          connectionState: 'connected',
+          connectionState: existing?.connectionState ?? 'disconnected',
           chatState:
             memberStatus === 'running' || hasPendingMessages
               ? 'thinking'

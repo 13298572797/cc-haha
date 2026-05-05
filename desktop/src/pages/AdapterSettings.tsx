@@ -146,6 +146,13 @@ export function AdapterSettings() {
         <p className="text-sm text-[var(--color-text-secondary)]">{t('settings.adapters.description')}</p>
       </div>
 
+      {config.capabilities && !config.capabilities.remoteImSidecar && (
+        <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-container)] px-3 py-2 text-xs text-[var(--color-text-secondary)]">
+          当前只启用配置持久化与定时任务通知；Telegram/飞书远程聊天 sidecar 还未由 claw-code 桌面桥接托管。
+          {config.configPath && <span className="ml-1">配置文件：{config.configPath}</span>}
+        </div>
+      )}
+
       {/* Pairing */}
       <section className="rounded-xl border border-[var(--color-border)] overflow-hidden">
         <div className="flex items-center gap-2 px-4 py-3 bg-[var(--color-surface-hover)] border-b border-[var(--color-border)]">

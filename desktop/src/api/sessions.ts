@@ -38,6 +38,10 @@ export const sessionsApi = {
     return api.delete<{ ok: true }>(`/api/sessions/${sessionId}`)
   },
 
+  archive(sessionId: string) {
+    return api.post<{ ok: true }>(`/api/sessions/${sessionId}/archive`, {})
+  },
+
   rename(sessionId: string, title: string) {
     return api.patch<{ ok: true }>(`/api/sessions/${sessionId}`, { title })
   },

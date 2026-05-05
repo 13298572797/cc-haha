@@ -22,8 +22,18 @@ export type AttachmentRef = {
 export type UIAttachment = {
   type: 'file' | 'image'
   name: string
+  path?: string
   data?: string
   mimeType?: string
+}
+
+export type FileArtifact = {
+  path: string
+  name: string
+  size?: number
+  mimeType?: string
+  sourceToolUseId?: string
+  sourceToolName?: string
 }
 
 // ─── Server → Client ──────────────────────────────────────────────
@@ -35,6 +45,7 @@ export type ServerMessage =
   | { type: 'tool_use_complete'; toolName: string; toolUseId: string; input: unknown; parentToolUseId?: string }
   | { type: 'tool_result'; toolUseId: string; content: unknown; isError: boolean; parentToolUseId?: string }
   | { type: 'permission_request'; requestId: string; toolName: string; input: unknown; description?: string }
+  | { type: 'artifact_created'; artifacts: FileArtifact[] }
   | { type: 'message_complete'; usage: TokenUsage }
   | { type: 'thinking'; text: string }
   | { type: 'status'; state: ChatState; verb?: string; elapsed?: number; tokens?: number }

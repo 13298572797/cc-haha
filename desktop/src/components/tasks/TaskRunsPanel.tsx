@@ -47,16 +47,18 @@ const STATUS_CONFIG: Record<string, { icon: string; color: string }> = {
   completed: { icon: 'check_circle', color: 'var(--color-success)' },
   failed:    { icon: 'error',        color: 'var(--color-error)' },
   timeout:   { icon: 'timer_off',    color: 'var(--color-error)' },
+  cancelled: { icon: 'cancel',       color: 'var(--color-text-tertiary)' },
 }
 
 export function TaskRunsPanel({ taskId, onClose, refreshKey }: Props) {
   const t = useTranslation()
-  const { fetchTaskRuns } = useTaskStore()
+  const { fetchTaskRuns, stopTask } = useTaskStore()
   const connectToSession = useChatStore((s) => s.connectToSession)
   const openTab = useTabStore((s) => s.openTab)
   const [runs, setRuns] = useState<TaskRun[]>([])
   const [loading, setLoading] = useState(true)
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [stoppingRunId, setStoppingRunId] = useState<string | null>(null)
 
   const openSession = (sessionId: string, taskName?: string) => {
     openTab(sessionId, taskName || 'Task Run')
@@ -68,6 +70,16 @@ export function TaskRunsPanel({ taskId, onClose, refreshKey }: Props) {
       setRuns(r)
       setLoading(false)
     }).catch(() => setLoading(false))
+  }
+
+  const stopRun = async (runId: string) => {
+    setStoppingRunId(runId)
+    try {
+      await stopTask(taskId)
+      refresh()
+    } finally {
+      setStoppingRunId(null)
+    }
   }
 
   // Initial fetch + re-fetch when refreshKey changes
@@ -165,6 +177,17 @@ export function TaskRunsPanel({ taskId, onClose, refreshKey }: Props) {
                         >
                           <span className="material-symbols-outlined text-[14px]">open_in_new</span>
                           {t('tasks.openSession')}
+                        </button>
+                      )}
+
+                      {run.status === 'running' && (
+                        <button
+                          onClick={() => stopRun(run.id)}
+                          disabled={stoppingRunId === run.id}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-[var(--color-error)] bg-red-50 hover:bg-red-100 rounded-[var(--radius-sm)] transition-colors disabled:opacity-60"
+                        >
+                          <span className="material-symbols-outlined text-[14px]">stop_circle</span>
+                          {stoppingRunId === run.id ? t('tasks.stopping') : t('tasks.stopRun')}
                         </button>
                       )}
 

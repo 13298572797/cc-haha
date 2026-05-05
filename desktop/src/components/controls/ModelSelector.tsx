@@ -1,28 +1,22 @@
-import { useState, useRef, useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useSettingsStore } from '../../stores/settingsStore'
 import { useTranslation } from '../../i18n'
 import type { EffortLevel } from '../../types/settings'
 
-const MODEL_ICONS = {
-  opus: 'diamond',
-  sonnet: 'auto_awesome',
-  haiku: 'bolt',
-} as const
-
 type Props = {
-  /** Controlled mode: model ID override */
   value?: string
-  /** Controlled mode: called on change instead of updating global store */
   onChange?: (modelId: string) => void
 }
 
 export function ModelSelector({ value, onChange }: Props = {}) {
   const t = useTranslation()
-  const { currentModel: storeModel, availableModels, effortLevel, setModel, setEffort } = useSettingsStore()
+  const locale = useSettingsStore((s) => s.locale)
+  const { currentModel: storeModel, availableModels, effortLevel, setModel, setEffort, fetchAll, isLoading } = useSettingsStore()
   const [open, setOpen] = useState(false)
+  const [isRefreshing, setIsRefreshing] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
 
-  const EFFORT_OPTIONS: { value: EffortLevel; label: string }[] = [
+  const effortOptions: { value: EffortLevel; label: string }[] = [
     { value: 'low', label: t('settings.general.effort.low') },
     { value: 'medium', label: t('settings.general.effort.medium') },
     { value: 'high', label: t('settings.general.effort.high') },
@@ -30,56 +24,89 @@ export function ModelSelector({ value, onChange }: Props = {}) {
   ]
 
   const isControlled = value !== undefined
-  const selectedModel = isControlled ? availableModels.find((m) => m.id === value) || null : storeModel
+  const configuredModels = availableModels.filter((model, index, models) => {
+    const id = model.id.trim()
+    return id && models.findIndex((item) => item.id === id) === index
+  })
+  const selectedModel = isControlled
+    ? configuredModels.find((m) => m.id === value) || null
+    : configuredModels.find((m) => m.id === storeModel?.id) ?? configuredModels[0] ?? null
+  const selectedEffortLabel = effortOptions.find((option) => option.value === effortLevel)?.label ?? effortLevel
+  const isMenuRefreshing = open && (isRefreshing || isLoading)
+  const triggerLabel = isControlled
+    ? (selectedModel?.name ?? t('model.selectModel'))
+    : `${selectedModel?.name ?? t('model.selectModel')} · ${selectedEffortLabel}`
+  const labels = {
+    models: locale === 'zh' ? '模型' : 'Models',
+    effort: locale === 'zh' ? '强度' : 'Effort',
+  }
 
   useEffect(() => {
     if (!open) return
-    const handleClick = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+
+    const handleClick = (event: MouseEvent) => {
+      if (ref.current && !ref.current.contains(event.target as Node)) {
+        setOpen(false)
+      }
     }
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false)
+      }
     }
+
     document.addEventListener('mousedown', handleClick)
-    document.addEventListener('keydown', handleEsc)
+    document.addEventListener('keydown', handleEscape)
     return () => {
       document.removeEventListener('mousedown', handleClick)
-      document.removeEventListener('keydown', handleEsc)
+      document.removeEventListener('keydown', handleEscape)
     }
   }, [open])
-
-  const getModelIcon = (id: string): string => {
-    const lower = id.toLowerCase()
-    if (lower.includes('opus')) return MODEL_ICONS.opus
-    if (lower.includes('sonnet')) return MODEL_ICONS.sonnet
-    if (lower.includes('haiku')) return MODEL_ICONS.haiku
-    return 'smart_toy'
-  }
 
   return (
     <div ref={ref} className="relative">
       <button
-        onClick={() => setOpen(!open)}
-        className="flex items-center gap-1.5 px-2.5 py-1.5 bg-[var(--color-surface-container-low)] hover:bg-[var(--color-surface-hover)] rounded-full text-xs font-medium text-[var(--color-text-secondary)] transition-colors"
+        type="button"
+        onClick={() => {
+          setOpen((value) => {
+            const nextOpen = !value
+            if (nextOpen) {
+              setIsRefreshing(true)
+              void fetchAll().finally(() => setIsRefreshing(false))
+            }
+            return nextOpen
+          })
+        }}
+        className="flex h-6 items-center gap-1 rounded-[6px] bg-transparent px-1.5 text-[12px] font-medium text-[#5F5851] transition-colors hover:bg-[#F0ECE6]"
       >
-        <span className="material-symbols-outlined text-[14px] text-[var(--color-brand)]">auto_awesome</span>
-        <span>{selectedModel?.name ?? t('model.selectModel')}</span>
-        <span className="material-symbols-outlined text-[12px]">expand_more</span>
+        <span>{triggerLabel}</span>
+        <span className="material-symbols-outlined text-[12px] text-[#9B9188]">expand_more</span>
       </button>
 
       {open && (
-        <div className="absolute right-0 bottom-full mb-2 w-[340px] rounded-xl bg-[var(--color-surface-container-lowest)] border border-[var(--color-border)] shadow-[var(--shadow-dropdown)] z-50">
-          {/* Models */}
-          <div className="p-3">
-            <div className="text-[10px] font-bold uppercase tracking-widest text-[var(--color-outline)] mb-2 px-1">
-              {t('model.configuration')}
-            </div>
-            <div className="space-y-1">
-              {availableModels.map((model) => {
+        <div className="absolute bottom-full right-0 z-50 mb-2 w-[228px] rounded-[16px] border border-[rgba(117,98,82,0.14)] bg-[rgba(255,255,255,0.985)] p-2 shadow-[0_16px_36px_rgba(49,39,28,0.12),0_3px_10px_rgba(49,39,28,0.08)] backdrop-blur-sm">
+          <div className="pb-1">
+            <MenuSectionHeader label={labels.models} chips={['⇧', 'Ctrl']} />
+            <div className="space-y-0.5">
+              {isMenuRefreshing && (
+                <div className="px-2.5 py-2 text-[13px] text-[#9B9188]">
+                  {locale === 'zh' ? '正在加载模型...' : 'Loading models...'}
+                </div>
+              )}
+              {!isMenuRefreshing && configuredModels.length === 0 && (
+                <div className="px-2.5 py-2 text-[13px] text-[#9B9188]">
+                  {locale === 'zh' ? '暂无已添加模型' : 'No configured models'}
+                </div>
+              )}
+              {!isMenuRefreshing && configuredModels.map((model, index) => {
                 const isSelected = model.id === selectedModel?.id
+                const shortcut = index < 9 ? String(index + 1) : null
+
                 return (
                   <button
                     key={model.id}
+                    type="button"
                     onClick={() => {
                       if (isControlled) {
                         onChange?.(model.id)
@@ -88,69 +115,75 @@ export function ModelSelector({ value, onChange }: Props = {}) {
                       }
                       setOpen(false)
                     }}
-                    className={`
-                      w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-colors
-                      ${isSelected
-                        ? 'bg-[var(--color-primary-fixed)] border border-[var(--color-brand)]/20'
-                        : 'hover:bg-[var(--color-surface-hover)]'
-                      }
-                    `}
-                  >
-                    {/* Radio button */}
-                    <div className={`w-4 h-4 rounded-full border-2 flex items-center justify-center flex-shrink-0 ${
+                    className={`flex h-8.5 w-full items-center gap-2 rounded-[10px] px-2.5 text-left text-[13px] transition-colors ${
                       isSelected
-                        ? 'border-[var(--color-brand)]'
-                        : 'border-[var(--color-outline)]'
-                    }`}>
-                      {isSelected && (
-                        <div className="w-2 h-2 rounded-full bg-[var(--color-brand)]" />
-                      )}
-                    </div>
-
-                    <span className="material-symbols-outlined text-[18px] text-[var(--color-text-secondary)]">
-                      {getModelIcon(model.id)}
-                    </span>
-
-                    <div className="flex-1 min-w-0">
-                      <div className="text-sm font-semibold text-[var(--color-text-primary)]">{model.name}</div>
-                      {model.description && (
-                        <div className="text-[10px] text-[var(--color-text-tertiary)] mt-0.5 truncate">{model.description}</div>
-                      )}
-                    </div>
+                        ? 'bg-[rgba(244,239,232,0.92)] font-medium text-[#1F1A16]'
+                        : 'text-[#302A26] hover:bg-[rgba(246,242,236,0.88)]'
+                    }`}
+                  >
+                    <span className="min-w-0 flex-1 truncate">{model.name}</span>
+                    {isSelected ? (
+                      <span className="material-symbols-outlined text-[15px] text-[#2C2622]">check</span>
+                    ) : (
+                      shortcut && <span className="text-[12px] text-[#9B8E83]">{shortcut}</span>
+                    )}
                   </button>
                 )
               })}
             </div>
           </div>
 
-          {/* Effort — hidden in controlled mode (not relevant for task creation) */}
-          {!isControlled && <div className="border-t border-[var(--color-border)] p-3">
-            <div className="text-[10px] font-bold uppercase tracking-widest text-[var(--color-outline)] mb-2 px-1">
-              {t('model.effort')}
+          {!isControlled && (
+            <div className="border-t border-[rgba(117,98,82,0.12)] pt-2">
+              <MenuSectionHeader label={labels.effort} chips={['⇧', 'Ctrl', 'E']} />
+              <div className="space-y-0.5">
+                {effortOptions.map((option) => {
+                  const isSelected = option.value === effortLevel
+
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onClick={() => {
+                        setEffort(option.value)
+                        setOpen(false)
+                      }}
+                      className={`flex h-8.5 w-full items-center rounded-[10px] px-2.5 text-left text-[13px] transition-colors ${
+                        isSelected
+                          ? 'bg-[rgba(244,239,232,0.92)] font-medium text-[#1F1A16]'
+                          : 'text-[#302A26] hover:bg-[rgba(246,242,236,0.88)]'
+                      }`}
+                    >
+                      <span className="flex-1 truncate">{option.label}</span>
+                      {isSelected && (
+                        <span className="material-symbols-outlined text-[15px] text-[#2C2622]">check</span>
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
-            <div className="grid grid-cols-4 gap-1.5">
-              {EFFORT_OPTIONS.map((opt) => {
-                const isSelected = opt.value === effortLevel
-                return (
-                  <button
-                    key={opt.value}
-                    onClick={() => { setEffort(opt.value); setOpen(false) }}
-                    className={`
-                      py-2 rounded-lg text-xs font-semibold transition-colors text-center
-                      ${isSelected
-                        ? 'bg-[var(--color-brand)] text-white'
-                        : 'bg-[var(--color-surface-container-high)] text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)]'
-                      }
-                    `}
-                  >
-                    {opt.label}
-                  </button>
-                )
-              })}
-            </div>
-          </div>}
+          )}
         </div>
       )}
+    </div>
+  )
+}
+
+function MenuSectionHeader({ label, chips }: { label: string; chips: string[] }) {
+  return (
+    <div className="flex items-center justify-between px-2.5 pb-1.5 text-[12px] text-[#8A7E73]">
+      <span>{label}</span>
+      <div className="flex items-center gap-1">
+        {chips.map((chip) => (
+          <span
+            key={chip}
+            className="rounded-[5px] border border-[rgba(117,98,82,0.12)] bg-[rgba(246,242,236,0.92)] px-1.5 py-[1px] text-[10px] leading-none text-[#8C8074]"
+          >
+            {chip}
+          </span>
+        ))}
+      </div>
     </div>
   )
 }

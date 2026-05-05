@@ -26,6 +26,10 @@ export const tasksApi = {
     return api.post<{ ok: true }>(`/api/scheduled-tasks/${id}/run`, {})
   },
 
+  stopTask(id: string) {
+    return api.post<{ ok: true }>(`/api/scheduled-tasks/${id}/stop`, {})
+  },
+
   getRecentRuns(limit = 50) {
     return api.get<RunsResponse>(`/api/scheduled-tasks/runs?limit=${limit}`)
   },

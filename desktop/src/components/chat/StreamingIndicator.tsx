@@ -15,25 +15,20 @@ export function StreamingIndicator() {
   const statusVerb = sessionState?.statusVerb ?? ''
   const elapsedSeconds = sessionState?.elapsedSeconds ?? 0
   const tokenUsage = sessionState?.tokenUsage ?? { input_tokens: 0, output_tokens: 0 }
-  let verb: string
-  if (statusVerb) {
-    verb = statusVerb
-  } else {
-    verb = chatState === 'thinking' ? 'Thinking' : chatState === 'tool_executing' ? 'Running' : 'Working'
-  }
+  const verb = statusVerb || (chatState === 'thinking' ? 'Thinking' : chatState === 'tool_executing' ? 'Running' : 'Working')
 
   return (
-    <div className="mb-2 ml-10 flex w-fit items-center gap-2 rounded-full border border-[var(--color-border)]/40 bg-[var(--color-surface-container-low)] px-3 py-1">
-      <span className="text-[var(--color-brand)] animate-shimmer text-xs">✦</span>
-      <span className="text-xs font-medium text-[var(--color-text-secondary)]">{verb}...</span>
+    <div className="mb-5 mt-7 flex w-fit items-center gap-2 text-[13px] text-[#756C63]">
+      <span className="material-symbols-outlined animate-pulse-dot text-[17px] text-[#D06743]">progress_activity</span>
+      <span className="font-medium">{verb}...</span>
       {elapsedSeconds > 0 && (
-        <span className="text-[10px] text-[var(--color-text-tertiary)]">
+        <span className="text-[12px] text-[#8C837A]">
           {formatElapsed(elapsedSeconds)}
         </span>
       )}
       {tokenUsage.output_tokens > 0 && (
-        <span className="text-[10px] text-[var(--color-text-tertiary)]">
-          · ↓ {tokenUsage.output_tokens}
+        <span className="text-[12px] text-[#8C837A]">
+          - {tokenUsage.output_tokens.toLocaleString()} tokens
         </span>
       )}
     </div>

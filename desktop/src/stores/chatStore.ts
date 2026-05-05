@@ -17,6 +17,7 @@ import type {
   UIMessage,
   ServerMessage,
   TokenUsage,
+  FileArtifact,
 } from '../types/chat'
 
 type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting'
@@ -72,7 +73,7 @@ type ChatStore = {
   getSession: (sessionId: string) => PerSessionState
   connectToSession: (sessionId: string) => void
   disconnectSession: (sessionId: string) => void
-  sendMessage: (sessionId: string, content: string, attachments?: AttachmentRef[]) => void
+  sendMessage: (sessionId: string, content: string, attachments?: AttachmentRef[]) => boolean
   respondToPermission: (sessionId: string, requestId: string, allowed: boolean, rule?: string) => void
   setSessionPermissionMode: (sessionId: string, mode: PermissionMode) => void
   stopGeneration: (sessionId: string) => void
@@ -170,6 +171,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         ? attachments.map((a) => ({
             type: a.type,
             name: a.name || a.path || a.mimeType || a.type,
+            path: a.path,
             data: a.data,
             mimeType: a.mimeType,
           }))
@@ -177,6 +179,29 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 
     const taskStore = useCLITaskStore.getState()
     const allTasksDone = taskStore.tasks.length > 0 && taskStore.tasks.every((t) => t.status === 'completed')
+
+    if (!isMemberSession) {
+      const sent = wsManager.send(sessionId, { type: 'user_message', content, attachments })
+      if (!sent) {
+        set((s) => ({
+          sessions: updateSessionIn(s.sessions, sessionId, (session) => ({
+            chatState: 'idle',
+            connectionState: 'reconnecting',
+            messages: [
+              ...session.messages,
+              {
+                id: nextId(),
+                type: 'error',
+                message: '消息没有发送成功：桌面后端连接已断开，请等待重连后再发送。',
+                code: 'USER_MESSAGE_NOT_SENT',
+                timestamp: Date.now(),
+              },
+            ],
+          })),
+        }))
+        return false
+      }
+    }
 
     set((s) => {
       const session = s.sessions[sessionId] ?? createDefaultSessionState()
@@ -261,15 +286,39 @@ export const useChatStore = create<ChatStore>((set, get) => ({
             })),
           }))
         })
-      return
+      return true
     }
 
-    wsManager.send(sessionId, { type: 'user_message', content, attachments })
+    return true
   },
 
   respondToPermission: (sessionId, requestId, allowed, rule?) => {
-    wsManager.send(sessionId, { type: 'permission_response', requestId, allowed, ...(rule ? { rule } : {}) })
-    set((s) => ({ sessions: updateSessionIn(s.sessions, sessionId, () => ({ pendingPermission: null, chatState: allowed ? 'tool_executing' : 'idle' })) }))
+    const sent = wsManager.send(sessionId, { type: 'permission_response', requestId, allowed, ...(rule ? { rule } : {}) })
+    if (!sent) {
+      set((s) => ({
+        sessions: updateSessionIn(s.sessions, sessionId, (session) => ({
+          chatState: 'permission_pending',
+          connectionState: 'reconnecting',
+          messages: [
+            ...session.messages,
+            {
+              id: nextId(),
+              type: 'error',
+              message: '权限响应没有发送成功：桌面后端连接已断开，请等待重连后再审批。',
+              code: 'PERMISSION_RESPONSE_NOT_SENT',
+              timestamp: Date.now(),
+            },
+          ],
+        })),
+      }))
+      return
+    }
+    set((s) => ({
+      sessions: updateSessionIn(s.sessions, sessionId, () => ({
+        chatState: 'permission_pending',
+        statusVerb: allowed ? 'sending approval' : 'sending denial',
+      })),
+    }))
   },
 
   setSessionPermissionMode: (sessionId, mode) => {
@@ -278,7 +327,25 @@ export const useChatStore = create<ChatStore>((set, get) => ({
   },
 
   stopGeneration: (sessionId) => {
-    wsManager.send(sessionId, { type: 'stop_generation' })
+    const sent = wsManager.send(sessionId, { type: 'stop_generation' })
+    if (!sent) {
+      set((s) => ({
+        sessions: updateSessionIn(s.sessions, sessionId, (session) => ({
+          connectionState: 'reconnecting',
+          messages: [
+            ...session.messages,
+            {
+              id: nextId(),
+              type: 'error',
+              message: '停止请求没有发送成功：桌面后端连接已断开，请等待重连后再停止。',
+              code: 'STOP_GENERATION_NOT_SENT',
+              timestamp: Date.now(),
+            },
+          ],
+        })),
+      }))
+      return
+    }
     if (flushTimer) { clearTimeout(flushTimer); flushTimer = null }
     if (pendingDelta) {
       const text = pendingDelta
@@ -288,8 +355,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     set((s) => {
       const session = s.sessions[sessionId]
       if (!session) return s
-      if (session.elapsedTimer) clearInterval(session.elapsedTimer)
-      return { sessions: { ...s.sessions, [sessionId]: { ...session, chatState: 'idle', elapsedTimer: null } } }
+      return { sessions: { ...s.sessions, [sessionId]: { ...session, statusVerb: 'stopping claw-code' } } }
     })
   },
 
@@ -441,10 +507,14 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 
       case 'tool_result':
         update((s) => ({
-          messages: [...s.messages, {
-            id: nextId(), type: 'tool_result', toolUseId: msg.toolUseId,
-            content: msg.content, isError: msg.isError, timestamp: Date.now(), parentToolUseId: msg.parentToolUseId,
-          }],
+          messages: [
+            ...s.messages,
+            {
+              id: nextId(), type: 'tool_result', toolUseId: msg.toolUseId,
+              content: msg.content, isError: msg.isError, timestamp: Date.now(), parentToolUseId: msg.parentToolUseId,
+            },
+            ...assistantFileMessagesFromToolResult(msg.content, Date.now()),
+          ],
           chatState: 'thinking', activeThinkingId: null,
         }))
         if (pendingTaskToolUseIds.has(msg.toolUseId)) {
@@ -464,6 +534,17 @@ export const useChatStore = create<ChatStore>((set, get) => ({
           }],
         }))
         break
+
+      case 'artifact_created': {
+        const artifactMessage = assistantFileMessageFromArtifacts(msg.artifacts, Date.now())
+        if (!artifactMessage) break
+        update((s) => ({
+          messages: hasArtifactMessageForPaths(s.messages, msg.artifacts)
+            ? s.messages
+            : [...s.messages, artifactMessage],
+        }))
+        break
+      }
 
       case 'message_complete': {
         const session = get().sessions[sessionId]
@@ -516,6 +597,20 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         useTabStore.getState().updateTabTitle(msg.sessionId, msg.title)
         break
       case 'system_notification':
+        if (msg.subtype === 'permission') {
+          const data = msg.data && typeof msg.data === 'object' ? msg.data as Record<string, unknown> : null
+          update((session) => {
+            const matchesPending =
+              typeof data?.requestId === 'string'
+                ? session.pendingPermission?.requestId === data.requestId
+                : true
+            if (!matchesPending) return {}
+            return {
+              pendingPermission: null,
+              chatState: data?.allowed === false ? 'idle' : 'tool_executing',
+            }
+          })
+        }
         if (msg.subtype === 'slash_commands' && Array.isArray(msg.data)) {
           update(() => ({ slashCommands: msg.data as Array<{ name: string; description: string }> }))
         }
@@ -604,6 +699,78 @@ function extractVisibleTeammateMessageContents(text: string): string[] {
 
 type HistoryMappingOptions = {
   includeTeammateMessages?: boolean
+}
+
+function assistantFileMessagesFromToolResult(content: unknown, timestamp: number): UIMessage[] {
+  const artifactText = assistantArtifactTextFromToolResult(content)
+  if (!artifactText) return []
+  return [{
+    id: nextId(),
+    type: 'assistant_text',
+    content: artifactText,
+    timestamp,
+  }]
+}
+
+function assistantArtifactTextFromToolResult(content: unknown): string | null {
+  if (!content || typeof content !== 'object' || Array.isArray(content)) return null
+
+  const record = content as Record<string, unknown>
+  const attachments = Array.isArray(record.attachments) ? record.attachments : []
+  if (attachments.length === 0) return null
+
+  const paths = attachments
+    .map((attachment) => {
+      if (typeof attachment === 'string') return attachment
+      if (attachment && typeof attachment === 'object') {
+        const value = (attachment as Record<string, unknown>).path
+        return typeof value === 'string' ? value : null
+      }
+      return null
+    })
+    .filter((pathValue): pathValue is string => Boolean(pathValue?.trim()))
+    .map(normalizeArtifactPath)
+
+  if (paths.length === 0) return null
+
+  const message = typeof record.message === 'string' && record.message.trim()
+    ? record.message.trim()
+    : '文件已生成，可以在当前对话中打开或下载。'
+
+  return `${message}\n\n${paths.map((filePath) => `- \`${filePath}\``).join('\n')}`
+}
+
+function assistantFileMessageFromArtifacts(artifacts: FileArtifact[], timestamp: number): UIMessage | null {
+  const paths = artifacts
+    .map((artifact) => artifact.path)
+    .filter((filePath): filePath is string => Boolean(filePath?.trim()))
+    .map(normalizeArtifactPath)
+
+  if (paths.length === 0) return null
+
+  return {
+    id: nextId(),
+    type: 'assistant_text',
+    content: `文件已生成，可以在当前对话中打开或下载。\n\n${paths.map((filePath) => `- \`${filePath}\``).join('\n')}`,
+    timestamp,
+  }
+}
+
+function hasArtifactMessageForPaths(messages: UIMessage[], artifacts: FileArtifact[]): boolean {
+  const paths = artifacts
+    .map((artifact) => normalizeArtifactPath(artifact.path))
+    .filter(Boolean)
+
+  if (paths.length === 0) return false
+
+  return messages.some((message) =>
+    message.type === 'assistant_text' &&
+    paths.every((filePath) => message.content.includes(filePath)),
+  )
+}
+
+function normalizeArtifactPath(filePath: string): string {
+  return filePath.trim().replace(/^\\\\\?\\/, '')
 }
 
 /**
@@ -728,7 +895,10 @@ export function mapHistoryMessagesToUiMessages(
         }
         else if (block.type === 'image') attachments.push({ type: 'image', name: block.name || 'image', data: block.source?.data, mimeType: block.mimeType || block.media_type })
         else if (block.type === 'file') attachments.push({ type: 'file', name: block.name || 'file' })
-        else if (block.type === 'tool_result') uiMessages.push({ id: nextId(), type: 'tool_result', toolUseId: block.tool_use_id ?? '', content: block.content, isError: !!block.is_error, timestamp, parentToolUseId: msg.parentToolUseId })
+        else if (block.type === 'tool_result') {
+          uiMessages.push({ id: nextId(), type: 'tool_result', toolUseId: block.tool_use_id ?? '', content: block.content, isError: !!block.is_error, timestamp, parentToolUseId: msg.parentToolUseId })
+          uiMessages.push(...assistantFileMessagesFromToolResult(block.content, timestamp))
+        }
       }
       if (textParts.length > 0 || attachments.length > 0) {
         uiMessages.push({ id: nextId(), type: 'user_text', content: textParts.join('\n'), attachments: attachments.length > 0 ? attachments : undefined, timestamp })

@@ -11,7 +11,7 @@ function getStoredLocale(): Locale {
     const stored = localStorage.getItem(LOCALE_STORAGE_KEY)
     if (stored === 'en' || stored === 'zh') return stored
   } catch { /* localStorage unavailable */ }
-  return 'en'
+  return 'zh'
 }
 
 type SettingsStore = {
@@ -32,7 +32,7 @@ type SettingsStore = {
 }
 
 export const useSettingsStore = create<SettingsStore>((set, get) => ({
-  permissionMode: 'default',
+  permissionMode: 'prompt',
   currentModel: null,
   effortLevel: 'high',
   availableModels: [],
